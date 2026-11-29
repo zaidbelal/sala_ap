@@ -60,6 +60,21 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
     }
   }
 
+  Future<void> _precacheSignatureIfNeeded() async {
+    if (widget.signatureUrl != null &&
+        widget.signatureUrl!.startsWith('http')) {
+      try {
+        await ImagePrecacheService.instance.cacheManager
+            .getSingleFile(widget.signatureUrl!)
+            .timeout(const Duration(seconds: 4));
+        if (mounted) {
+          setState(() {});
+          await WidgetsBinding.instance.endOfFrame;
+        }
+      } catch (_) {}
+    }
+  }
+
   Future<void> _shareToThermalPrinterApp() async {
     if (widget.items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -73,19 +88,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
     }
     setState(() => _isProcessing = true);
 
-    // 🔒 تحضير التوقيع مسبقاً وتأكيد استقراره على القرص قبل تصوير الفاتورة الحرارية
-    if (widget.signatureUrl != null &&
-        widget.signatureUrl!.startsWith('http')) {
-      try {
-        await ImagePrecacheService.instance.cacheManager
-            .getSingleFile(widget.signatureUrl!)
-            .timeout(const Duration(seconds: 4));
-        if (mounted) {
-          setState(() {});
-          await WidgetsBinding.instance.endOfFrame;
-        }
-      } catch (_) {}
-    }
+    await _precacheSignatureIfNeeded();
 
     final bytes = await ThermalPrinterService.capturePngFromKey(_receiptKey);
     if (!mounted) return;
@@ -132,6 +135,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
       return;
     }
     setState(() => _isProcessing = true);
+    await _precacheSignatureIfNeeded();
     final bytes = await ThermalPrinterService.capturePngFromKey(_receiptKey);
     if (!mounted) return;
     setState(() => _isProcessing = false);

@@ -172,6 +172,7 @@ class SearchService {
             prefix: pfx,
             tokens: tokens,
             resultLimit: 30,
+            allowServerFallback: pfx == prefixesToQuery.first,
           );
           for (final product in matchedList) {
             combinedDocs[product['id'].toString()] = product;
@@ -194,6 +195,7 @@ class SearchService {
             prefix: pfx,
             tokens: tokens,
             resultLimit: 15,
+            allowServerFallback: pfx == prefixesToQuery.first,
           );
           for (final item in items) {
             combined[item['id'].toString()] = item;
@@ -211,6 +213,7 @@ class SearchService {
             prefix: pfx,
             tokens: tokens,
             resultLimit: 10,
+            allowServerFallback: pfx == prefixesToQuery.first,
           );
           for (final item in items) {
             combined[item['id'].toString()] = item;
@@ -236,6 +239,7 @@ class SearchService {
     required String prefix,
     required List<String> tokens,
     required int resultLimit,
+    bool allowServerFallback = true,
   }) async {
     const pageSize = 60;
     final collection = _db.collection(collectionName);
@@ -289,7 +293,7 @@ class SearchService {
         }
       }
 
-      if (matches.length < resultLimit) {
+      if (allowServerFallback && matches.length < resultLimit) {
         final fallbackLimit = collectionName == 'products' ? 300 : 150;
         final fallbackSnap = await collection
             .where('is_deleted', isEqualTo: false)

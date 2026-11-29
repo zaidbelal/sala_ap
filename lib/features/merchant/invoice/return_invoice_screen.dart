@@ -794,12 +794,16 @@ class _ReturnInvoiceScreenState extends State<ReturnInvoiceScreen> {
                               Text(
                                 item.status == 'accepted'
                                     ? 'تمت تسوية هذا المرتجع وإضافته لحسابكم'
-                                    : 'طلب الإرجاع قيد مراجعة الإدارة',
-                                style: const TextStyle(
+                                    : item.status == 'rejected'
+                                        ? 'تم رفض طلب الإرجاع من قِبل الإدارة'
+                                        : 'طلب الإرجاع قيد مراجعة الإدارة',
+                                style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFFEA580C)),
+                                    color: item.status == 'rejected'
+                                        ? Colors.red
+                                        : const Color(0xFFEA580C)),
                               ),
                               const SizedBox(height: 2),
                               const Text(

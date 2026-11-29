@@ -59,6 +59,7 @@ class _AppMapState extends State<AppMap> {
   bool _locating = false;
   bool _searching = false;
   bool _isDownloadingOffline = false;
+  bool _userManuallySelected = false;
   bool _hasLocationPermission = false;
   Timer? _searchDebounce;
   List<_SanaaPlace> _searchResults = [];
@@ -122,8 +123,12 @@ class _AppMapState extends State<AppMap> {
     });
   }
 
-  void _selectLocation(gmaps.LatLng loc, {bool moveCamera = false}) async {
+  void _selectLocation(gmaps.LatLng loc,
+      {bool moveCamera = false, bool isManual = true}) async {
     if (!mounted) return;
+    if (isManual) {
+      _userManuallySelected = true;
+    }
     HapticFeedback.lightImpact();
     setState(() => _selectedLocation = loc);
 
@@ -225,8 +230,9 @@ class _AppMapState extends State<AppMap> {
       );
 
       final myLoc = gmaps.LatLng(pos.latitude, pos.longitude);
+      if (silent && _userManuallySelected) return;
       if (widget.allowPick) {
-        _selectLocation(myLoc, moveCamera: true);
+        _selectLocation(myLoc, moveCamera: true, isManual: !silent);
       } else {
         // 🔒 في وضع العرض فقط: يتم تحريك الكاميرا لموقع السائق دون تبديل أو نقل دبوس العميل
         final ctrl = await _controller.future;
@@ -271,10 +277,12 @@ class _AppMapState extends State<AppMap> {
       ];
 
       for (final p in points) {
+        if (!mounted) return;
         await ctrl.animateCamera(gmaps.CameraUpdate.newLatLngZoom(p, 15.0));
         await Future.delayed(const Duration(milliseconds: 350));
       }
 
+      if (!mounted) return;
       if (_selectedLocation != null) {
         await ctrl.animateCamera(
           gmaps.CameraUpdate.newLatLngZoom(_selectedLocation!, 16.5),

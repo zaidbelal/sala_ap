@@ -19,25 +19,9 @@ import 'package:wissal/app_router.dart';
 import 'package:wissal/core/services/image_precache_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+// [FIX D-01] المفاتيح نُقلت لملف منفصل + دعم --dart-define للـ CI/CD
+import 'package:wissal/core/constants/firebase_config.dart';
 
-// إعدادات الويب
-const webFirebaseOptions = FirebaseOptions(
-  apiKey: 'AIzaSyAH7vDwpFainJt7_WLgzojDZxseHL-rAbc',
-  appId: '1:846679653389:web:f155633d42da3784902944',
-  messagingSenderId: '846679653389',
-  projectId: 'app-sala-b42dd',
-  authDomain: 'app-sala-b42dd.firebaseapp.com',
-  storageBucket: 'app-sala-b42dd.firebasestorage.app',
-);
-// ✅ إعدادات الآيفون المحدثة المطابقة لـ GoogleService-Info.plist
-const iosFirebaseOptions = FirebaseOptions(
-  apiKey: 'AIzaSyDh3p5a_v-MwC1-vpbW14MRrM4ay7ibFcE',
-  appId: '1:846679653389:ios:5df3584bdbe27e2f902944',
-  messagingSenderId: '846679653389',
-  projectId: 'app-sala-b42dd',
-  storageBucket: 'app-sala-b42dd.firebasestorage.app',
-  iosBundleId: 'com.zaidsalaapp.sala',
-);
 // تحديد الإعداد المناسب لكل منصة
 FirebaseOptions? get platformFirebaseOptions {
   if (kIsWeb) return webFirebaseOptions;

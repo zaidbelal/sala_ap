@@ -413,7 +413,9 @@ class AuthService {
   // تسجيل الخروج الآمن
   // ══════════════════════════════════════════
   Future<void> signOut(
-      {VoidCallback? onClearCart, ProviderContainer? container}) async {
+      {VoidCallback? onClearCart,
+      ProviderContainer? container,
+      bool skipTokenDetach = false}) async {
     final currentUserId = AppStorage.userId;
     // 🔒 التقاط كائن الحاوية قبل تصريف RealtimeHub
     final targetContainer = container ?? RealtimeHub().container;
@@ -429,7 +431,7 @@ class AuthService {
     }
 
     onClearCart?.call();
-    if (currentUserId != null && currentUserId.isNotEmpty) {
+    if (!skipTokenDetach && currentUserId != null && currentUserId.isNotEmpty) {
       try {
         // 👈 detachTokenFromFirestore تقوم بحذف التوكن وفك قنوات البث بأمان دون الحاجة للاستدعاء المزدوج
         await NotificationService.instance
@@ -499,6 +501,6 @@ class AuthService {
     }
 
     // 3. مسح كافة البيانات المحلية من الهاتف بعد نجاح الحذف النهائي
-    await signOut();
+    await signOut(skipTokenDetach: true);
   }
 }

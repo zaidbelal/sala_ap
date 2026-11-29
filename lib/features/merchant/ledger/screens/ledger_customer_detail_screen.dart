@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../core/services/local_storage.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_entry.dart';
 import '../services/ledger_pdf_service.dart';
@@ -27,11 +28,18 @@ class LedgerCustomerDetailScreen extends StatefulWidget {
 class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen> {
   late LedgerCustomer _customer;
   bool _isLoadingPdf = false;
+  late final String _merchantId;
+  late final Stream<LedgerCustomer?> _customerStream;
+  late final Stream<List<LedgerEntry>> _entriesStream;
 
   @override
   void initState() {
     super.initState();
     _customer = widget.customer;
+    _merchantId = AppStorage.userId ?? '';
+    _customerStream = LedgerService.streamCustomer(_customer.id);
+    _entriesStream =
+        LedgerService.streamCustomerEntries(_merchantId, _customer.id);
   }
 
   void _openRecordEntry({required String type}) async {
@@ -201,25 +209,31 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
             onPressed: () async {
               final name = nameCtrl.text.trim();
               if (name.isEmpty) return;
-              final limit = double.tryParse(limitCtrl.text.trim()) ?? 0.0;
+              final limit = double.tryParse(
+                      ArabicNormalizer.normalizeDigits(limitCtrl.text).trim()) ??
+                  0.0;
+              final phone = phoneCtrl.text.trim();
+              final notes = notesCtrl.text.trim();
               Navigator.pop(ctx);
 
               try {
                 await LedgerService.saveCustomer(
                   customerId: _customer.id,
                   name: name,
-                  phone: phoneCtrl.text.trim(),
+                  phone: phone,
                   creditLimit: limit,
-                  notes: notesCtrl.text.trim(),
+                  notes: notes,
                 );
-                setState(() {
-                  _customer = _customer.copyWith(
-                    name: name,
-                    phone: phoneCtrl.text.trim(),
-                    creditLimit: limit,
-                    notes: notesCtrl.text.trim(),
-                  );
-                });
+                if (mounted) {
+                  setState(() {
+                    _customer = _customer.copyWith(
+                      name: name,
+                      phone: phone,
+                      creditLimit: limit,
+                      notes: notes,
+                    );
+                  });
+                }
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -235,7 +249,12 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      limitCtrl.dispose();
+      notesCtrl.dispose();
+    });
   }
 
   void _confirmDeleteCustomer() {
@@ -338,8 +357,6 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final merchantId = AppStorage.userId ?? '';
-
     return Scaffold(
       backgroundColor: context.bgPage,
       appBar: AppBar(
@@ -386,72 +403,78 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
           ),
         ],
       ),
-      body: StreamBuilder<List<LedgerEntry>>(
-        stream: LedgerService.streamCustomerEntries(merchantId, _customer.id),
-        builder: (context, snapshot) {
-          final entries = snapshot.data ?? [];
+      body: StreamBuilder<LedgerCustomer?>(
+        stream: _customerStream,
+        builder: (context, custSnap) {
+          final liveCustomer = custSnap.data ?? _customer;
+          _customer = liveCustomer;
 
-          return CustomScrollView(
-            slivers: [
-              // ══ بطاقة رأس العميل والرصيد ══
-              SliverToBoxAdapter(
-                child: Container(
-                  margin: const EdgeInsets.all(16),
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: context.bgCard,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.05),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'الرصيد المتبقي للدفع',
-                                style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${_customer.currentBalance.toStringAsFixed(0)} ريال',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 26,
-                                  color: _customer.isOverLimit
-                                      ? const Color(0xFFC0392B)
-                                      : const Color(0xFFE74C3C),
-                                ),
-                              ),
-                            ],
+          return StreamBuilder<List<LedgerEntry>>(
+            stream: _entriesStream,
+            builder: (context, snapshot) {
+              final entries = snapshot.data ?? [];
+
+              return CustomScrollView(
+                slivers: [
+                  // ══ بطاقة رأس العميل والرصيد ══
+                  SliverToBoxAdapter(
+                    child: Container(
+                      margin: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: context.bgCard,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.05),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
                           ),
-                          if (_customer.phone.isNotEmpty)
-                            IconButton.filledTonal(
-                              icon: const Icon(Icons.phone_rounded, color: AppColors.primary),
-                              onPressed: () {
-                                final uri = Uri.parse('tel:${_customer.phone}');
-                                launchUrl(uri);
-                              },
-                            ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      CreditLimitIndicator(customer: _customer),
-                    ],
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'الرصيد المتبقي للدفع',
+                                    style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${liveCustomer.currentBalance.toStringAsFixed(0)} ريال',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 26,
+                                      color: liveCustomer.isOverLimit
+                                          ? const Color(0xFFC0392B)
+                                          : const Color(0xFFE74C3C),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (liveCustomer.phone.isNotEmpty)
+                                IconButton.filledTonal(
+                                  icon: const Icon(Icons.phone_rounded, color: AppColors.primary),
+                                  onPressed: () {
+                                    final uri = Uri.parse('tel:${liveCustomer.phone}');
+                                    launchUrl(uri);
+                                  },
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          CreditLimitIndicator(customer: liveCustomer),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
 
               // ══ أزرار العمليات الأربعة السريعة ══
               SliverToBoxAdapter(
@@ -696,8 +719,10 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
             ],
           );
         },
-      ),
-    );
+      );
+    },
+  ),
+);
   }
 
   Widget _buildQuickActionCard({

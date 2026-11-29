@@ -464,7 +464,7 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
         currentExpiry.isBefore(DateTime.now().add(const Duration(days: 30)));
     final isCustomVariant = v != null && v.id != 'base_default';
     final titleText = isCustomVariant
-        ? '${v.label} - $pageUnitLabel'
+        ? '${product.name} - ${v.label} - $pageUnitLabel'
         : '${product.name} - $pageUnitLabel';
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),

@@ -307,10 +307,9 @@ class AppCache {
         }
       }
 
-      // حماية وضمان حفظ الكاش الشامل للكتالوجات الكبيرة والصغيرة دون استثناء
-      if (currentList.isNotEmpty || merged.isNotEmpty) {
+      // تحديث الكاش الشامل فقط إذا كان محملاً مسبقاً لتجنب تسميم الكاش ببيانات جزئية (100 منتج فقط)
+      if (currentList.isNotEmpty) {
         final existingSavedAt = _ram[_keyProducts]?.savedAt;
-        // ✅ منع تصفير التاريخ إلى عام 2000 واستخدام التاريخ الحالي في حال أول تدفق حي
         final preservedSavedAt = existingSavedAt ?? DateTime.now();
         _ram[_keyProducts] = _CacheEntry(
           data: merged,

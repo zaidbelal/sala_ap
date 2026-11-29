@@ -40,6 +40,16 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
     _fetchItems();
   }
 
+  @override
+  void didUpdateWidget(covariant InvoiceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.order.id != widget.order.id ||
+        oldWidget.order.returnedAmount != widget.order.returnedAmount ||
+        oldWidget.order.status != widget.order.status) {
+      _fetchItems();
+    }
+  }
+
   Future<void> _fetchItems() async {
     try {
       final snap = await FirebaseFirestore.instance

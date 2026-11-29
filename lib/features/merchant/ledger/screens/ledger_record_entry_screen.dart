@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_item.dart';
 import '../services/ledger_service.dart';
@@ -45,7 +46,9 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
 
   double get _totalAmount {
     if (_type == 'payment') {
-      return double.tryParse(_amountController.text.trim()) ?? 0.0;
+      return double.tryParse(
+              ArabicNormalizer.normalizeDigits(_amountController.text).trim()) ??
+          0.0;
     }
     return _items.fold(0.0, (sum, item) => sum + item.subtotal);
   }
@@ -53,9 +56,30 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
   void _openBarcodeScanner() {
     BarcodeDebtScannerSheet.show(
       context,
+      initialItemsCount: _items.length,
+      initialItemsTotal: _totalAmount,
       onItemAdded: (item) {
         setState(() {
-          _items.add(item);
+          final existingIndex = _items.indexWhere((existing) =>
+              existing.productId == item.productId &&
+              existing.unitLabel == item.unitLabel &&
+              existing.unitPrice == item.unitPrice);
+          if (existingIndex >= 0) {
+            final old = _items[existingIndex];
+            final newQty = old.quantity + item.quantity;
+            _items[existingIndex] = LedgerItem(
+              productId: old.productId,
+              name: old.name,
+              quantity: newQty,
+              unitLabel: old.unitLabel,
+              unitPrice: old.unitPrice,
+              subtotal: old.unitPrice * newQty,
+              cartonCapacity: old.cartonCapacity,
+              barcode: old.barcode ?? item.barcode,
+            );
+          } else {
+            _items.add(item);
+          }
           _errorMessage = null;
         });
       },
@@ -110,8 +134,12 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
           ElevatedButton(
             onPressed: () {
               final name = nameCtrl.text.trim();
-              final price = double.tryParse(priceCtrl.text.trim()) ?? 0.0;
-              final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
+              final price = double.tryParse(
+                      ArabicNormalizer.normalizeDigits(priceCtrl.text).trim()) ??
+                  0.0;
+              final qty = double.tryParse(
+                      ArabicNormalizer.normalizeDigits(qtyCtrl.text).trim()) ??
+                  1.0;
               if (name.isEmpty || price <= 0 || qty <= 0) return;
 
               setState(() {
@@ -132,7 +160,11 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      priceCtrl.dispose();
+      qtyCtrl.dispose();
+    });
   }
 
   Future<void> _submitTransaction() async {

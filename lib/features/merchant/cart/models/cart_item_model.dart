@@ -26,8 +26,9 @@ class CartItem {
     final isCustomVariant = selectedVariant != null &&
         selectedVariant!.id != 'base_default' &&
         selectedVariant!.label.trim().isNotEmpty;
-    final baseTitle =
-        isCustomVariant ? selectedVariant!.label.trim() : product.name;
+    final baseTitle = isCustomVariant
+        ? '${product.name} - ${selectedVariant!.label.trim()}'
+        : product.name;
     final unitName =
         (selectedUnit != null && selectedUnit!.label.trim().isNotEmpty)
             ? selectedUnit!.label.trim()

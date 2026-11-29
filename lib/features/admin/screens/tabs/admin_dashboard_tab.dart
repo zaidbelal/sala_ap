@@ -9,14 +9,7 @@ import '../../../auth/login/services/auth_service.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
 // ══ Providers ══
-final _statsProvider = FutureProvider<AdminStats>((ref) async {
-  return ref.read(adminServiceProvider).getStats();
-});
-
-// ✅ جديد: إحصائيات اليوم فقط
-final _todayStatsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
-  return ref.read(adminServiceProvider).getTodayStats();
-});
+// تم توحيد مزودات الإحصائيات باستخدام adminStatsProvider و adminTodayStatsProvider من admin_service.dart
 final _liveNewOrdersProvider = StreamProvider.autoDispose<int>((ref) {
   return FirebaseFirestore.instance
       .collection('orders')
@@ -51,7 +44,7 @@ class AdminDashboardTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(_statsProvider);
+    final statsAsync = ref.watch(adminStatsProvider);
 
     return SafeArea(
       bottom: false,
@@ -59,10 +52,10 @@ class AdminDashboardTab extends ConsumerWidget {
         // ✅ جديد: سحب للتحديث
         color: AppColors.primary,
         onRefresh: () async {
-          ref.invalidate(_statsProvider);
-          ref.invalidate(_todayStatsProvider);
+          ref.invalidate(adminStatsProvider);
+          ref.invalidate(adminTodayStatsProvider);
           try {
-            await ref.read(_statsProvider.future);
+            await ref.read(adminStatsProvider.future);
           } catch (e) {
             if (kDebugMode) {
               debugPrint('[AdminDashboardTab] refresh failed: $e');
@@ -99,7 +92,7 @@ class AdminDashboardTab extends ConsumerWidget {
                   ),
                 ),
                 error: (_, __) =>
-                    _ErrorRetry(onRetry: () => ref.invalidate(_statsProvider)),
+                    _ErrorRetry(onRetry: () => ref.invalidate(adminStatsProvider)),
                 data: (stats) => Column(
                   children: [
                     if (stats.isPartial) ...[
@@ -128,7 +121,7 @@ class AdminDashboardTab extends ConsumerWidget {
                               ),
                             ),
                             TextButton(
-                              onPressed: () => ref.invalidate(_statsProvider),
+                              onPressed: () => ref.invalidate(adminStatsProvider),
                               child: const Text('تحديث',
                                   style: TextStyle(
                                       fontFamily: 'Cairo',
@@ -297,7 +290,7 @@ class _TodayLiveCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final todayAsync = ref.watch(_todayStatsProvider);
+    final todayAsync = ref.watch(adminTodayStatsProvider);
 
     return todayAsync.maybeWhen(
       data: (today) {
@@ -328,7 +321,7 @@ class _TodayLiveCard extends ConsumerWidget {
                 IconButton(
                   icon: const Icon(Icons.refresh_rounded,
                       color: Colors.orange, size: 20),
-                  onPressed: () => ref.invalidate(_todayStatsProvider),
+                  onPressed: () => ref.invalidate(adminTodayStatsProvider),
                 ),
               ],
             ),
@@ -1097,8 +1090,8 @@ class _QuickActions extends StatelessWidget {
                   label: 'تحديث',
                   color: AppColors.primary,
                   onTap: () {
-                    ref.invalidate(_statsProvider);
-                    ref.invalidate(_todayStatsProvider);
+                    ref.invalidate(adminStatsProvider);
+                    ref.invalidate(adminTodayStatsProvider);
                   },
                 ),
               ),

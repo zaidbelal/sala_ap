@@ -152,7 +152,14 @@ class SignatureService {
 }
 
 // ── 4. دوال التشفير والصلاحيات والاتصال ──
-const OTP_PEPPER = "wissal_secure_otp_pepper_2026_9x8";
+const OTP_PEPPER = process.env.OTP_PEPPER || "wissal_secure_otp_pepper_2026_9x8";
+function assertSafeDocId(id, label = "المعرف") {
+  const clean = String(id || "").trim();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(clean)) {
+    throw new HttpsError("invalid-argument", `${label} غير صالح`);
+  }
+  return clean;
+}
 function hashCode(code, phone = "") {
   return crypto.createHash("sha256").update(`${phone}:${code}:${OTP_PEPPER}`).digest("hex");
 }
@@ -634,6 +641,121 @@ class NotificationService {
       console.warn("[NotificationService] Driver push failed:", err);
     }
   }
+
+  static async notifyAdmins({ title, body, type, orderId, route = "/admin" }) {
+    try {
+      await messaging.send({
+        topic: "admins",
+        notification: {
+          title: String(title),
+          body: String(body),
+        },
+        data: {
+          order_id: String(orderId || ""),
+          type: String(type || "admin_alert"),
+          route: String(route),
+          click_action: "FLUTTER_NOTIFICATION_CLICK",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "wissal_orders_channel",
+            priority: "max",
+            sound: "wissal_notification",
+            clickAction: "FLUTTER_NOTIFICATION_CLICK",
+          },
+        },
+        apns: {
+          headers: { "apns-priority": "10", "apns-push-type": "alert" },
+          payload: {
+            aps: {
+              alert: { title: String(title), body: String(body) },
+              sound: "wissal_notification.wav",
+              badge: 1,
+            },
+          },
+        },
+      });
+    } catch (err) {
+      console.warn("[NotificationService] Admin topic push failed:", err);
+    }
+
+    try {
+      const adminProfiles = await db
+        .collection("profiles")
+        .where("role", "in", ["admin", "super_admin", "warehouse_manager"])
+        .where("is_active", "==", true)
+        .where("is_banned", "==", false)
+        .limit(20)
+        .get();
+
+      if (!adminProfiles.empty) {
+        const batch = db.batch();
+        for (const adminDoc of adminProfiles.docs) {
+          const notifRef = db.collection("user_notifications").doc();
+          batch.set(notifRef, {
+            user_id: adminDoc.id,
+            title: String(title),
+            body: String(body),
+            type: String(type || "admin_alert"),
+            order_id: String(orderId || ""),
+            is_read: false,
+            skip_push: true,
+            created_at: FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+    } catch (err) {
+      console.warn("[NotificationService] Admin in-app batch write failed:", err);
+    }
+  }
+
+  static async notifyAdminsNewOrder({ orderId, orderNumber, storeName, merchantName, total }) {
+    const formattedTotal = Number(total || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    const name = String(storeName || merchantName || "تاجر").trim();
+    return this.notifyAdmins({
+      title: `🚨 طلب جديد #${orderNumber}`,
+      body: `طلب جديد من "${name}" بقيمة ${formattedTotal} ر.ي بانتظار الاعتماد والتجهيز`,
+      type: "new_order",
+      orderId,
+      route: "/admin",
+    });
+  }
+
+  static async notifyAdminsReturnRequest({ orderId, returnNumber, storeName, itemsCount, refundAmount, reason }) {
+    const formattedRefund = Number(refundAmount || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    const name = String(storeName || "متجر").trim();
+    return this.notifyAdmins({
+      title: `↩️ طلب إرجاع جديد #${returnNumber || ""}`,
+      body: `طلب إرجاع من "${name}" (${itemsCount} صنف) بمبلغ ${formattedRefund} ر.ي - السبب: ${reason || "غير محدد"}`,
+      type: "return_request",
+      orderId,
+      route: "/admin",
+    });
+  }
+
+  static async notifyAdminsOrderCancelled({ orderId, orderNumber, storeName }) {
+    const name = String(storeName || "التاجر").trim();
+    return this.notifyAdmins({
+      title: `⚠️ تم إلغاء طلب #${orderNumber}`,
+      body: `قام التاجر "${name}" بإلغاء الطلب #${orderNumber}`,
+      type: "order_cancelled",
+      orderId,
+      route: "/admin",
+    });
+  }
+
+  static async notifyAdminsOrderDelivered({ orderId, orderNumber, storeName, deliveredByRole }) {
+    const name = String(storeName || "التاجر").trim();
+    return this.notifyAdmins({
+      title: `🎉 تم تسليم طلب #${orderNumber}`,
+      body: `تم تسليم الطلب بنجاح لمتجر "${name}" وتوثيق التوقيع`,
+      type: "order_delivered",
+      orderId,
+      route: "/admin",
+    });
+  }
 }
 
 // ─── requestOtp (محصنة 100% ضد استنزاف الرصيد وهجمات التخمين) ───
@@ -941,8 +1063,9 @@ exports.sendPushNotification = onDocumentCreated(
   async (event) => {
     const notifData = event.data?.data();
     if (!notifData) return;
+    if (notifData.skip_push === true) return;
 
-  const userId = notifData.user_id;
+    const userId = notifData.user_id;
     if (!userId || typeof userId !== "string") return;
 
     const title = notifData.title || "إشعار جديد";
@@ -954,8 +1077,9 @@ exports.sendPushNotification = onDocumentCreated(
 
     const fcmToken = userDoc.data().fcm_token;
     if (!fcmToken) return;
-const targetChannel = type === "new_order" ? "wissal_orders_channel" : "wissal_orders_channel_v3";
-    const isNewOrder = type === "new_order";
+
+    const isUrgentAlert = type === "new_order" || type === "return_request";
+    const targetChannel = isUrgentAlert ? "wissal_orders_channel" : "wissal_orders_channel_v3";
 
     const message = {
       token: fcmToken,
@@ -963,7 +1087,7 @@ const targetChannel = type === "new_order" ? "wissal_orders_channel" : "wissal_o
         title: String(title), 
         body: String(body) 
       },
-data: {
+      data: {
         title: String(title),
         body: String(body),
         type: String(type),
@@ -976,8 +1100,8 @@ data: {
           channelId: targetChannel,
           priority: "max",
           visibility: "public",
-          defaultSound: !isNewOrder,
-        sound: isNewOrder ? "wissal_notification" : undefined,
+          defaultSound: !isUrgentAlert,
+          sound: isUrgentAlert ? "wissal_notification" : undefined,
           defaultVibrateTimings: true,
           defaultLightSettings: true,
           clickAction: "FLUTTER_NOTIFICATION_CLICK"
@@ -994,7 +1118,7 @@ data: {
               title: String(title), 
               body: String(body) 
             },
-           sound: isNewOrder ? "wissal_notification.wav" : "default",
+            sound: isUrgentAlert ? "wissal_notification.wav" : "default",
             badge: 1
           }
         }
@@ -1787,6 +1911,19 @@ exports.placeOrder = onCall(
       return { success: true, order: phaseOneResult.order };
     }
 
+    // 🔔 إشعار فوري وتلقائي لجميع مدراء المنصة والمشرفين بوصول طلب جديد
+    try {
+      await NotificationService.notifyAdminsNewOrder({
+        orderId: cleanOrderId,
+        orderNumber: phaseOneResult.orderData.order_number,
+        storeName: phaseOneResult.orderData.store_name,
+        merchantName: phaseOneResult.orderData.merchant_name,
+        total: phaseOneResult.orderData.total,
+      });
+    } catch (notifErr) {
+      console.warn("[placeOrder] Admin notification warning:", notifErr);
+    }
+
     const completeOrder = {
       id: orderRef.id,
       ...phaseOneResult.orderData,
@@ -1888,14 +2025,31 @@ const stockRestores = new Map();
           performed_by: uid,
         },
       });
-     tx.update(orderRef, {
+      tx.update(orderRef, {
         status: "cancelled",
         cancelled_at: FieldValue.serverTimestamp(),
         updated_at: FieldValue.serverTimestamp(),
       });
 
-      return { success: true };
+      return {
+        success: true,
+        orderNumber: order.order_number || cleanOrderId,
+        storeName: order.store_name || order.merchant_name || "",
+        isAdmin: isAdmin,
+      };
     });
+
+    if (!txResult.isAdmin) {
+      try {
+        await NotificationService.notifyAdminsOrderCancelled({
+          orderId: cleanOrderId,
+          orderNumber: txResult.orderNumber,
+          storeName: txResult.storeName,
+        });
+      } catch (notifErr) {
+        console.warn("[cancelOrder] Admin notification warning:", notifErr);
+      }
+    }
 
     return txResult;
   }
@@ -2232,7 +2386,7 @@ exports.deliverOrderByDriver = onCall(
     }
 // 🔒 استدعاء خدمة التوقيع المركزية الموحدة والمؤمنة
     const finalSignatureUrl = await SignatureService.processSignature(cleanOrderId, signatureData);
-    return await db.runTransaction(async (tx) => {
+    const txResult = await db.runTransaction(async (tx) => {
       const snap = await tx.get(orderRef);
       if (!snap.exists) {
         throw new HttpsError("not-found", "الطلب غير موجود");
@@ -2241,7 +2395,7 @@ exports.deliverOrderByDriver = onCall(
 
      // 🛡️ فحص Idempotency: إذا كان قد سُلّم وسُجلت أرباحه سابقاً نرجع بنجاح فوري
       if (order.status === "delivered" && order.profit_recorded === true) {
-        return { success: true, message: "تم تسجيل تسليم الطلب مسبقاً" };
+        return { success: true, alreadyDelivered: true, message: "تم تسجيل تسليم الطلب مسبقاً" };
       }
       const financialRef = db.collection("order_financials").doc(cleanOrderId);
       const financialSnap = await tx.get(financialRef);
@@ -2320,8 +2474,29 @@ const validDeliveryStatuses = ["shipped", "on_the_way", "confirmed", "preparing"
         });
       }
 
-      return { success: true };
+      return {
+        success: true,
+        orderNumber: order.order_number || cleanOrderId,
+        storeName: order.store_name || order.merchant_name || "",
+      };
     });
+
+    if (txResult.alreadyDelivered) {
+      return { success: true, message: txResult.message };
+    }
+
+    try {
+      await NotificationService.notifyAdminsOrderDelivered({
+        orderId: cleanOrderId,
+        orderNumber: txResult.orderNumber,
+        storeName: txResult.storeName,
+        deliveredByRole: callerRole,
+      });
+    } catch (notifErr) {
+      console.warn("[deliverOrderByDriver] Admin notification warning:", notifErr);
+    }
+
+    return { success: true };
   }
 );
 // ══════════════════════════════════════════════════════════════
@@ -2383,7 +2558,7 @@ exports.submitReturnRequest = onCall(
       throw new HttpsError("invalid-argument", "لم يتم إدخال كميات صالحة للإرجاع");
     }
 
-    return await db.runTransaction(async (tx) => {
+    const txResult = await db.runTransaction(async (tx) => {
       // 3. قراءة وفحص الطلب الأصلي
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists) {
@@ -2479,8 +2654,29 @@ returnDocs.push({
         updated_at: FieldValue.serverTimestamp(),
       });
 
-      return { success: true, count: returnDocs.length };
+      return {
+        success: true,
+        count: returnDocs.length,
+        returnNumber: returnDocs[0]?.data?.return_number || "",
+        storeName: returnDocs[0]?.data?.store_name || order.store_name || "",
+        totalRefund: returnDocs.reduce((acc, d) => acc + (Number(d.data?.refund_amount) || 0), 0),
+      };
     });
+
+    try {
+      await NotificationService.notifyAdminsReturnRequest({
+        orderId: cleanOrderId,
+        returnNumber: txResult.returnNumber,
+        storeName: txResult.storeName,
+        itemsCount: txResult.count,
+        refundAmount: txResult.totalRefund,
+        reason: cleanReason,
+      });
+    } catch (notifErr) {
+      console.warn("[submitReturnRequest] Admin notification warning:", notifErr);
+    }
+
+    return { success: true, count: txResult.count };
   }
 );
 // ══════════════════════════════════════════════════════════════
@@ -4269,13 +4465,9 @@ exports.recordLedgerTransaction = onCall(
     );
 
     const { transactionId, customerId, type, amount, notes, items } = request.data || {};
-    const cleanCustomerId = String(customerId || "").trim();
+    const cleanCustomerId = assertSafeDocId(customerId, "معرف العميل");
     const cleanType = String(type || "").trim().toLowerCase();
     const numAmount = roundMoney(amount);
-
-    if (!cleanCustomerId) {
-      throw new HttpsError("invalid-argument", "معرف العميل مطلوب");
-    }
     if (!["debt", "payment"].includes(cleanType)) {
       throw new HttpsError("invalid-argument", "نوع الحركة يجب أن يكون debt أو payment");
     }
@@ -4316,7 +4508,7 @@ exports.recordLedgerTransaction = onCall(
     }
 
     const finalTxId = transactionId && String(transactionId).trim()
-      ? String(transactionId).trim()
+      ? assertSafeDocId(transactionId, "معرف القيد")
       : db.collection("merchant_ledger_entries").doc().id;
 
     const entryRef = db.collection("merchant_ledger_entries").doc(finalTxId);
@@ -4457,12 +4649,8 @@ exports.voidLedgerTransaction = onCall(
     );
 
     const { customerId, entryId } = request.data || {};
-    const cleanEntryId = String(entryId || "").trim();
-    const cleanCustomerId = String(customerId || "").trim();
-
-    if (!cleanEntryId || !cleanCustomerId) {
-      throw new HttpsError("invalid-argument", "معرف القيد ومعرف العميل مطلوبان");
-    }
+    const cleanEntryId = assertSafeDocId(entryId, "معرف القيد");
+    const cleanCustomerId = assertSafeDocId(customerId, "معرف العميل");
 
     const entryRef = db.collection("merchant_ledger_entries").doc(cleanEntryId);
     const customerRef = db.collection("merchant_customers").doc(cleanCustomerId);
@@ -4555,10 +4743,7 @@ exports.deleteLedgerCustomer = onCall(
     );
 
     const { customerId } = request.data || {};
-    const cleanCustomerId = String(customerId || "").trim();
-    if (!cleanCustomerId) {
-      throw new HttpsError("invalid-argument", "معرف العميل مطلوب");
-    }
+    const cleanCustomerId = assertSafeDocId(customerId, "معرف العميل");
 
     const customerRef = db.collection("merchant_customers").doc(cleanCustomerId);
     const summaryRef = db.collection("merchant_ledger_summaries").doc(callerUid);
@@ -4624,10 +4809,7 @@ exports.reconcileLedgerBalance = onCall(
     );
 
     const { customerId } = request.data || {};
-    const cleanCustomerId = String(customerId || "").trim();
-    if (!cleanCustomerId) {
-      throw new HttpsError("invalid-argument", "معرف العميل مطلوب");
-    }
+    const cleanCustomerId = assertSafeDocId(customerId, "معرف العميل");
 
     const customerRef = db.collection("merchant_customers").doc(cleanCustomerId);
     const customerSnap = await customerRef.get();
@@ -4659,11 +4841,34 @@ exports.reconcileLedgerBalance = onCall(
     computedBalance = roundMoney(computedBalance);
 
     if (roundMoney(customerData.current_balance) !== computedBalance) {
+      const oldBal = roundMoney(customerData.current_balance);
+      const diff = Math.max(0, computedBalance) - Math.max(0, oldBal);
+
       await customerRef.update({
         current_balance: computedBalance,
         ledger_version: FieldValue.increment(1),
         updated_at: FieldValue.serverTimestamp(),
       });
+
+      if (Math.abs(diff) > 0.001) {
+        const summaryRef = db.collection("merchant_ledger_summaries").doc(callerUid);
+        const sumSnap = await summaryRef.get();
+        if (sumSnap.exists) {
+          const sumData = sumSnap.data() || {};
+          let currentTotalDebt = Math.max(0, roundMoney((sumData.total_market_debt || 0) + diff));
+          let currentDebtors = Number(sumData.debtors_count || 0);
+          if (oldBal <= 0 && computedBalance > 0) currentDebtors += 1;
+          else if (oldBal > 0 && computedBalance <= 0) currentDebtors = Math.max(0, currentDebtors - 1);
+          await summaryRef.set(
+            {
+              total_market_debt: currentTotalDebt,
+              debtors_count: currentDebtors,
+              updated_at: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+      }
     }
 
     return {
@@ -4696,7 +4901,7 @@ exports.saveLedgerCustomer = onCall(
     const cleanNotes = String(notes || "").trim().slice(0, 500);
 
     const docId = customerId && String(customerId).trim()
-      ? String(customerId).trim()
+      ? assertSafeDocId(customerId, "معرف العميل")
       : db.collection("merchant_customers").doc().id;
 
     const docRef = db.collection("merchant_customers").doc(docId);
@@ -4706,6 +4911,9 @@ exports.saveLedgerCustomer = onCall(
       const existing = snap.data() || {};
       if (existing.merchant_id !== callerUid) {
         throw new HttpsError("permission-denied", "غير مصرح لك بتعديل هذا العميل");
+      }
+      if (existing.is_deleted === true) {
+        throw new HttpsError("failed-precondition", "لا يمكن تعديل عميل محذوف");
       }
       await docRef.update({
         name: cleanName,

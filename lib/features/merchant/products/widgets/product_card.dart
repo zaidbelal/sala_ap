@@ -207,7 +207,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
         unitLabel: _currentUnitLabel,
         productName:
             (_activeVariant != null && _activeVariant!.id != 'base_default')
-                ? _activeVariant!.label
+                ? '${widget.product.name} - ${_activeVariant!.label}'
                 : widget.product.name,
       ),
     );
@@ -265,7 +265,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
               onTap: _openSheet,
               child: Text(
                 (v != null && v.id != 'base_default')
-                    ? v.label
+                    ? '${widget.product.name} - ${v.label}'
                     : widget.product.name,
                 style: TextStyle(
                   fontFamily: 'Cairo',

@@ -28,6 +28,7 @@ class NotificationService {
         _messaging.unsubscribeFromTopic('all'),
         _messaging.unsubscribeFromTopic('merchants'),
         _messaging.unsubscribeFromTopic('drivers'),
+        _messaging.unsubscribeFromTopic('admins'),
       ]).timeout(const Duration(seconds: 2));
     } catch (e) {
       if (kDebugMode) {
@@ -192,19 +193,19 @@ class NotificationService {
       return;
     }
     final type = message.data['type']?.toString() ?? '';
-    final isNewOrder = type == 'new_order';
+    final isUrgentAlert = type == 'new_order' || type == 'return_request';
     final channelId =
-        isNewOrder ? 'wissal_orders_channel' : 'wissal_orders_channel_v3';
-    final channelName = isNewOrder ? 'طلبات السائقين' : 'طلبات وصًال';
-    final sound = isNewOrder
+        isUrgentAlert ? 'wissal_orders_channel' : 'wissal_orders_channel_v3';
+    final channelName = isUrgentAlert ? 'طلبات السائقين والإدارة' : 'طلبات وصًال';
+    final sound = isUrgentAlert
         ? const RawResourceAndroidNotificationSound('wissal_notification')
         : null;
 
     final androidDetails = AndroidNotificationDetails(
       channelId,
       channelName,
-      channelDescription: isNewOrder
-          ? 'إشعارات الطلبات الجديدة للسائق مع الرنين'
+      channelDescription: isUrgentAlert
+          ? 'إشعارات الطلبات الجديدة والمرتجعات للسائق والإدارة مع الرنين'
           : 'إشعارات الطلبات وتحديثات الحالة والمرتجعات',
       importance: Importance.max,
       priority: Priority.high,
@@ -354,13 +355,29 @@ class NotificationService {
             .subscribeToTopic('all')
             .timeout(const Duration(seconds: 2));
         final role = AppStorage.normalizedUserRole;
+        final bool hasAdmin =
+            AppStorage.isInitialized && AppStorage.hasAdminAccess;
+        String? targetTopic;
         if (role == 'merchant') {
-          await _messaging
-              .subscribeToTopic('merchants')
-              .timeout(const Duration(seconds: 2));
+          targetTopic = 'merchants';
         } else if (role == 'driver') {
+          targetTopic = 'drivers';
+        } else if (hasAdmin ||
+            ['admin', 'super_admin', 'warehouse_manager', 'accountant']
+                .contains(role)) {
+          targetTopic = 'admins';
+        }
+        for (final topic in const ['merchants', 'drivers', 'admins']) {
+          if (topic != targetTopic) {
+            await _messaging
+                .unsubscribeFromTopic(topic)
+                .timeout(const Duration(seconds: 2))
+                .catchError((_) {});
+          }
+        }
+        if (targetTopic != null) {
           await _messaging
-              .subscribeToTopic('drivers')
+              .subscribeToTopic(targetTopic)
               .timeout(const Duration(seconds: 2));
         }
       } catch (e) {
@@ -368,10 +385,13 @@ class NotificationService {
         Future.delayed(const Duration(seconds: 10), () {
           _messaging.subscribeToTopic('all').catchError((_) {});
           final role = AppStorage.normalizedUserRole;
+          final bool hasAdmin = AppStorage.isInitialized && AppStorage.hasAdminAccess;
           if (role == 'merchant') {
             _messaging.subscribeToTopic('merchants').catchError((_) {});
           } else if (role == 'driver') {
             _messaging.subscribeToTopic('drivers').catchError((_) {});
+          } else if (hasAdmin || ['admin', 'super_admin', 'warehouse_manager', 'accountant'].contains(role)) {
+            _messaging.subscribeToTopic('admins').catchError((_) {});
           }
         });
         if (kDebugMode) {

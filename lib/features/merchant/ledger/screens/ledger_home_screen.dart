@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../core/services/local_storage.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_summary.dart';
 import '../services/ledger_pdf_service.dart';
@@ -20,6 +21,17 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedFilter = 'all'; // 'all', 'with_debt', 'over_limit', 'zero_debt'
+  late final String _merchantId;
+  late final Stream<LedgerSummary> _summaryStream;
+  late final Stream<List<LedgerCustomer>> _customersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _merchantId = AppStorage.userId ?? '';
+    _summaryStream = LedgerService.streamSummary(_merchantId);
+    _customersStream = LedgerService.streamCustomers(_merchantId);
+  }
 
   @override
   void dispose() {
@@ -108,7 +120,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
                   : () async {
                       final name = nameCtrl.text.trim();
                       if (name.isEmpty) return;
-                      final limit = double.tryParse(limitCtrl.text.trim()) ?? 0.0;
+                      final limit = double.tryParse(
+                              ArabicNormalizer.normalizeDigits(limitCtrl.text)
+                                  .trim()) ??
+                          0.0;
 
                       setDialogState(() => isSaving = true);
                       try {
@@ -156,12 +171,17 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      limitCtrl.dispose();
+      notesCtrl.dispose();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final merchantId = AppStorage.userId ?? '';
+    final merchantId = _merchantId;
 
     return Scaffold(
       backgroundColor: context.bgPage,
@@ -183,12 +203,12 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
         ),
       ),
       body: StreamBuilder<LedgerSummary>(
-        stream: LedgerService.streamSummary(merchantId),
+        stream: _summaryStream,
         builder: (context, summarySnap) {
           final summary = summarySnap.data ?? LedgerSummary(merchantId: merchantId);
 
           return StreamBuilder<List<LedgerCustomer>>(
-            stream: LedgerService.streamCustomers(merchantId),
+            stream: _customersStream,
             builder: (context, customerSnap) {
               final allCustomers = customerSnap.data ?? [];
 

@@ -329,7 +329,7 @@ class _ProductTileState extends ConsumerState<_ProductTile> {
         initialQty: _qty,
         productName:
             (_selectedVariant != null && _selectedVariant!.id != 'base_default')
-                ? _selectedVariant!.label
+                ? '${widget.product.name} - ${_selectedVariant!.label}'
                 : widget.product.name,
         unitLabel: _selectedUnit?.label ?? 'كرتون',
       ),
@@ -464,7 +464,7 @@ class _ProductTileState extends ConsumerState<_ProductTile> {
                 Text(
                   (_selectedVariant != null &&
                           _selectedVariant!.id != 'base_default')
-                      ? _selectedVariant!.label
+                      ? '${widget.product.name} - ${_selectedVariant!.label}'
                       : widget.product.name,
                   style: TextStyle(
                     fontFamily: 'Cairo',

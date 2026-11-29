@@ -333,7 +333,9 @@ class LedgerPdfService {
               String details = entry.notes;
               if (entry.items.isNotEmpty) {
                 final itemsDesc = entry.items.map((i) {
-                  return '${i.name} (${i.quantity.toStringAsFixed(0)} حبة × ${i.unitPrice.toStringAsFixed(0)})';
+                  final uLabel =
+                      i.unitLabel.trim().isNotEmpty ? i.unitLabel.trim() : 'حبة';
+                  return '${i.name} (${i.quantity.toStringAsFixed(0)} $uLabel × ${i.unitPrice.toStringAsFixed(0)})';
                 }).join(' + ');
                 details = details.isNotEmpty ? '$itemsDesc | $details' : itemsDesc;
               }
@@ -383,23 +385,28 @@ class LedgerPdfService {
           ),
 
           pw.SizedBox(height: 20),
-
-          // ══ Footer ══
-          pw.Divider(color: PdfColors.grey300),
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Text(
-                'تم إصدار هذا الكشف عبر نظام وصال الذكي لإدارة التوزيع والتجزئة',
-                style: pw.TextStyle(font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
-              ),
-              pw.Text(
-                'صفحة 1 من 1',
-                style: pw.TextStyle(font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
-              ),
-            ],
-          ),
         ],
+        footer: (pw.Context context) => pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          children: [
+            pw.Divider(color: PdfColors.grey300),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'تم إصدار هذا الكشف عبر نظام وصال الذكي لإدارة التوزيع والتجزئة',
+                  style: pw.TextStyle(
+                      font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
+                ),
+                pw.Text(
+                  'صفحة ${context.pageNumber} من ${context.pagesCount}',
+                  style: pw.TextStyle(
+                      font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
 

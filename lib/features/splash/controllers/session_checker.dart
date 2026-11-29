@@ -174,9 +174,19 @@ class SessionChecker {
         };
       }
     } catch (_) {
-      // التعامل الآمن مع انقطاع الشبكة دون تصعيد الصلاحيات
+      // [FIX D-02] عند انقطاع الشبكة: نتحقق من الحظر محلياً أولاً
+      // إذا كان المستخدم محظوراً في الكاش المحلي نرفضه فوراً حتى بدون شبكة
+      if (AppStorage.isBanned) {
+        return SessionResult.unauthenticated;
+      }
+      // [FIX D-03] استدعاء RealtimeHub مرة واحدة فقط هنا (في حالة الخطأ)
+      // لأن الكتلة if(doc.exists) ستُرجع النتيجة مباشرة قبل الوصول هنا
+      unawaited(RealtimeHub()
+          .startForUser(userId, role: AppStorage.normalizedUserRole));
       return localSessionResult();
     }
+    // [FIX D-03] هذا السطر يُنفَّذ فقط إذا لم يُعد doc موجوداً ولم يحدث exception
+    // وهي حالة نادرة — نبدأ RealtimeHub مرة واحدة فقط
     unawaited(RealtimeHub()
         .startForUser(userId, role: AppStorage.normalizedUserRole));
     return localSessionResult();

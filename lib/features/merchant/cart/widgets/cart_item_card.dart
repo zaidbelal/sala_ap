@@ -210,7 +210,7 @@ class _CartItemCardState extends ConsumerState<CartItemCard> {
                       Text(
                         (activeVariant != null &&
                                 activeVariant.id != 'base_default')
-                            ? '${activeVariant.label} - $currentLabel'
+                            ? '${resolvedProduct.name} - ${activeVariant.label} - $currentLabel'
                             : '${resolvedProduct.name} - $currentLabel',
                         style: TextStyle(
                           fontFamily: 'Cairo',

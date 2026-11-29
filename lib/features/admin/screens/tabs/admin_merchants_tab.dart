@@ -1249,7 +1249,11 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     );
   }
 
+  bool _isTogglingStatus = false;
+
   Future<void> _toggleStatus(bool isActive) async {
+    if (_isTogglingStatus) return;
+    _isTogglingStatus = true;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(adminServiceProvider).toggleMerchantStatus(
@@ -1265,6 +1269,8 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
       );
     } catch (_) {
       if (mounted) _showSnackSafe(messenger, '❌ فشلت العملية', Colors.red);
+    } finally {
+      _isTogglingStatus = false;
     }
   }
 

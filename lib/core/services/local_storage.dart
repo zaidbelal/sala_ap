@@ -217,11 +217,14 @@ class AppStorage {
   static Future<void> setBool(String key, bool value) =>
       _db.setBool(key, value);
   static Future<void> setInt(String key, int value) => _db.setInt(key, value);
+  static Future<void> setDouble(String key, double value) =>
+      _db.setDouble(key, value);
   static Future<void> remove(String key) => _db.remove(key);
 
   static String? getString(String key) => _db.getString(key);
   static bool? getBool(String key) => _db.getBool(key);
   static int? getInt(String key) => _db.getInt(key);
+  static double? getDouble(String key) => _db.getDouble(key);
   static bool hasKey(String key) => _db.containsKey(key);
 
   // ╔══════════════════════════════════════════╗

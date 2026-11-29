@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../services/ledger_service.dart';
 
@@ -53,7 +54,7 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
   }
 
   Future<void> _submitPayment() async {
-    final text = _amountController.text.trim();
+    final text = ArabicNormalizer.normalizeDigits(_amountController.text).trim();
     final amount = double.tryParse(text);
 
     if (amount == null || amount <= 0) {
@@ -240,7 +241,10 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
               TextField(
                 controller: _amountController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                      RegExp(r'^[\d\u0660-\u0669\u06F0-\u06F9]+\.?[\d\u0660-\u0669\u06F0-\u06F9]{0,2}')),
+                ],
                 autofocus: true,
                 decoration: InputDecoration(
                   labelText: 'المبلغ المدفوع (ريال) *',

@@ -22,7 +22,7 @@ import '../../../products/screens/products_screen.dart';
 import '../../../products/widgets/product_details_sheet.dart';
 import '../../../ledger/screens/ledger_home_screen.dart';
 
-final _searchQueryProvider = StateProvider<String>((ref) => '');
+final _searchQueryProvider = StateProvider.autoDispose<String>((ref) => '');
 
 class HomeTab extends ConsumerStatefulWidget {
   const HomeTab({super.key});

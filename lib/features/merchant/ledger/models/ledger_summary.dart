@@ -27,4 +27,13 @@ class LedgerSummary {
       updatedAt: parseDate(map['updated_at']),
     );
   }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'merchant_id': merchantId,
+      'total_market_debt': totalMarketDebt,
+      'debtors_count': debtorsCount,
+      'updated_at': updatedAt != null ? Timestamp.fromDate(updatedAt!) : null,
+    };
+  }
 }

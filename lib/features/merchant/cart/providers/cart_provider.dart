@@ -429,9 +429,12 @@ class CartNotifier extends StateNotifier<Map<String, CartItem>> {
       }
 
       final safeQty = item.quantity.clamp(1, maxUnitsAllowed);
+      final oldStock = item.selectedVariant?.stock ?? item.product.baseStock;
+      final newStock = matchingVariant?.stock ?? liveProduct.baseStock;
       if (safeQty != item.quantity ||
           matchingUnit.price != item.unitPrice ||
-          liveProduct.price != item.product.price) {
+          liveProduct.price != item.product.price ||
+          (newStock - oldStock).abs() > 0.0001) {
         hasChanges = true;
       }
 

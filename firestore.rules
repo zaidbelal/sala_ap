@@ -106,7 +106,7 @@ service cloud.firestore {
         (isDriver() &&
           resource.data.financial_safe == true &&
           (resource.data.driver_id == request.auth.uid ||
-            resource.data.status in ['pending', 'confirmed']))
+            resource.data.status == 'confirmed'))
       );
       allow create, update, delete: if false;
     }
@@ -130,19 +130,19 @@ service cloud.firestore {
     }
 
     match /merchant_customers/{customerId} {
-      allow read: if isActiveMerchant(request.auth.uid) &&
-        resource.data.merchant_id == request.auth.uid;
+      allow read: if (isActiveMerchant(request.auth.uid) &&
+        resource.data.merchant_id == request.auth.uid) || isAdmin();
       allow write: if false;
     }
 
     match /merchant_ledger_entries/{entryId} {
-      allow read: if isActiveMerchant(request.auth.uid) &&
-        resource.data.merchant_id == request.auth.uid;
+      allow read: if (isActiveMerchant(request.auth.uid) &&
+        resource.data.merchant_id == request.auth.uid) || isAdmin();
       allow write: if false;
     }
 
     match /merchant_ledger_summaries/{merchantId} {
-      allow read: if isActiveMerchant(merchantId);
+      allow read: if isActiveMerchant(merchantId) || isAdmin();
       allow write: if false;
     }
 

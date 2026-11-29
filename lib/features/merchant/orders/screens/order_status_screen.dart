@@ -19,11 +19,17 @@ class OrderStatusScreen extends StatefulWidget {
 
 class _OrderStatusScreenState extends State<OrderStatusScreen> {
   late final Stream<OrderModel?> _orderStream;
+  late final Stream<List<Map<String, dynamic>>> _returnsStream;
 
   @override
   void initState() {
     super.initState();
     _orderStream = OrdersService.watchOrder(widget.order.id);
+    _returnsStream = FirebaseFirestore.instance
+        .collection('order_returns')
+        .where('order_id', isEqualTo: widget.order.id)
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => d.data()).toList());
   }
 
   @override
@@ -33,25 +39,31 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
       initialData: widget.order,
       builder: (context, snapshot) {
         final current = snapshot.data ?? widget.order;
-        return Scaffold(
-          backgroundColor: context.bgPage,
-          body: SafeArea(
-            child: Column(
-              children: [
-                _Header(order: current),
-                Expanded(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                    child: Column(
-                      children: [
-                        _StatusHero(order: current),
-                        const SizedBox(height: 16),
-                        _StepTracker(status: current.status),
-                        const SizedBox(height: 16),
-                        _InfoGrid(order: current),
-                        const SizedBox(height: 16),
-                        _OrderSummaryCard(order: current),
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          stream: _returnsStream,
+          initialData: const [],
+          builder: (context, returnsSnap) {
+            final returns = returnsSnap.data ?? const [];
+            return Scaffold(
+              backgroundColor: context.bgPage,
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    _Header(order: current),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                        child: Column(
+                          children: [
+                            _StatusHero(order: current, returns: returns),
+                            const SizedBox(height: 16),
+                            _StepTracker(status: current.status),
+                            const SizedBox(height: 16),
+                            _InfoGrid(order: current),
+                            const SizedBox(height: 16),
+                            _OrderSummaryCard(
+                                order: current, returns: returns),
                         const SizedBox(height: 14),
                         SizedBox(
                           width: double.infinity,
@@ -102,6 +114,8 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
               ],
             ),
           ),
+        );
+          },
         );
       },
     );
@@ -225,7 +239,8 @@ class _BackBtn extends StatelessWidget {
 // ══════════════════════════════════════════════════════
 class _StatusHero extends StatelessWidget {
   final OrderModel order;
-  const _StatusHero({required this.order});
+  final List<Map<String, dynamic>> returns;
+  const _StatusHero({required this.order, this.returns = const []});
 
   static _StatusVisual _visual(OrderStatus s) => switch (s) {
         OrderStatus.pending =>
@@ -303,19 +318,14 @@ class _StatusHero extends StatelessWidget {
             const SizedBox(height: 20),
             // ✅ فحص ذكي: إذا كان الطلب مرتجعاً وقيمته 0، يتم إظهار مبلغ المرتجع المسترد فوراً حتى للطلبات القديمة
             if (isReturn && order.total == 0)
-              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: FirebaseFirestore.instance
-                    .collection('order_returns')
-                    .where('order_id', isEqualTo: order.id)
-                    .snapshots(),
-                builder: (context, snap) {
+              Builder(
+                builder: (context) {
                   double displayAmount = order.returnedAmount;
-                  if (displayAmount == 0 && snap.hasData) {
-                    for (final doc in snap.data!.docs) {
-                      if (doc.data()['status'] != 'rejected') {
+                  if (displayAmount == 0 && returns.isNotEmpty) {
+                    for (final doc in returns) {
+                      if (doc['status'] != 'rejected') {
                         displayAmount +=
-                            (doc.data()['refund_amount'] as num?)?.toDouble() ??
-                                0.0;
+                            (doc['refund_amount'] as num?)?.toDouble() ?? 0.0;
                       }
                     }
                   }
@@ -823,7 +833,8 @@ class _InfoTile extends StatelessWidget {
 // ══════════════════════════════════════════════════════
 class _OrderSummaryCard extends StatelessWidget {
   final OrderModel order;
-  const _OrderSummaryCard({required this.order});
+  final List<Map<String, dynamic>> returns;
+  const _OrderSummaryCard({required this.order, this.returns = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -904,21 +915,16 @@ class _OrderSummaryCard extends StatelessWidget {
           const SizedBox(height: 8),
           if (order.status == OrderStatus.returned ||
               order.status == OrderStatus.returnRequested) ...[
-            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance
-                  .collection('order_returns')
-                  .where('order_id', isEqualTo: order.id)
-                  .snapshots(),
-              builder: (context, snap) {
+            Builder(
+              builder: (context) {
                 double displayAmount = order.returnedAmount;
-                if (snap.hasData) {
+                if (returns.isNotEmpty) {
                   double pendingSum = 0.0;
                   double acceptedSum = 0.0;
-                  for (final doc in snap.data!.docs) {
-                    final st = doc.data()['status'];
+                  for (final doc in returns) {
+                    final st = doc['status'];
                     final amt =
-                        (doc.data()['refund_amount'] as num?)?.toDouble() ??
-                            0.0;
+                        (doc['refund_amount'] as num?)?.toDouble() ?? 0.0;
                     if (st == 'pending') pendingSum += amt;
                     if (st == 'accepted') acceptedSum += amt;
                   }

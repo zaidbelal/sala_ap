@@ -397,9 +397,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         orderId: _orderIdempotencyKey,
       ).timeout(const Duration(seconds: 30));
 
-      _orderIdempotencyKey = null;
+      // [FIX D-04] نُصفِّر المفتاح فقط بعد التحقق من mounted وإتمام الـ navigation
+      // لمنع إرسال الطلب مرتين في حالة فشل الـ navigation
       if (!mounted) return;
       ref.read(cartProvider.notifier).clear();
+      _orderIdempotencyKey = null; // يُصفَّر بعد نجاح clear والتأكد من mounted
 
       Navigator.of(context).pushAndRemoveUntil(
         PageRouteBuilder(
@@ -521,6 +523,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   void _showError(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Row(children: [
         const Icon(Icons.error_rounded, color: Colors.white, size: 18),

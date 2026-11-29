@@ -61,6 +61,7 @@ class QuickConnectOtpService {
   /// سلسلة مشابهة (مثل +96777770000XX) بتجاوز تحقق WhatsApp والدخول عبر
   /// نظام Firebase Test OTP المكشوف.
   static bool isFirebaseTestPhone(String phone) {
+    if (kReleaseMode) return false;
     final clean = normalizeCode(phone);
     return _firebaseTestNumbers.contains(phone) ||
         _firebaseTestNumbers.contains(clean);

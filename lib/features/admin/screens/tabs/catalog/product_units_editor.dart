@@ -458,6 +458,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
           sizeMl: double.tryParse(
               ArabicNormalizer.normalizeDigits(_sizeCtrl.text).trim()),
           imageUrl: imageUrl,
+          barcode: widget.existing?.barcode,
           productionDate: _prodDateCtrl.text.trim().isEmpty
               ? null
               : DateTime.tryParse(_prodDateCtrl.text.trim()),
@@ -934,6 +935,27 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
       builder: (_) => _VariantEditModalSheet(existing: _variants[index]),
     );
     if (variant == null || !mounted) return;
+    final hasDuplicate = _variants.asMap().entries.any(
+        (e) => e.key != index && e.value.label.trim() == variant.label.trim());
+    if (hasDuplicate) {
+      if (mounted) {
+        showDialog(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            title: const Text('تنبيه', style: TextStyle(fontFamily: 'Cairo')),
+            content: const Text('هذا الحجم موجود مسبقاً في نفس المنتج',
+                style: TextStyle(fontFamily: 'Cairo')),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dCtx),
+                  child: const Text('حسناً',
+                      style: TextStyle(fontFamily: 'Cairo')))
+            ],
+          ),
+        );
+      }
+      return;
+    }
     setState(() => _variants[index] = variant);
     widget.onChanged(_variants);
   }
@@ -1151,9 +1173,17 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
     final ex = widget.existing;
     _labelCtrl = TextEditingController(text: ex?.label ?? '');
     _priceCtrl = TextEditingController(
-        text: ex != null ? ex.price.toStringAsFixed(0) : '');
+        text: ex != null
+            ? (ex.price % 1 == 0
+                ? ex.price.toInt().toString()
+                : ex.price.toString())
+            : '');
     _costCtrl = TextEditingController(
-        text: ex?.costPrice != null ? ex!.costPrice!.toStringAsFixed(0) : '');
+        text: ex?.costPrice != null
+            ? (ex!.costPrice! % 1 == 0
+                ? ex.costPrice!.toInt().toString()
+                : ex.costPrice!.toString())
+            : '');
     _stockCtrl = TextEditingController(
         text: ex != null
             ? (ex.stock % 1 == 0

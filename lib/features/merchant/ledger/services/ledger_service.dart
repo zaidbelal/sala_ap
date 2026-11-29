@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/services/app_cache.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../../products/services/products_service.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_entry.dart';
@@ -51,6 +53,19 @@ class LedgerService {
     });
   }
 
+  /// جلب تدفق بيانات عميل محدد لحظياً
+  static Stream<LedgerCustomer?> streamCustomer(String customerId) {
+    if (customerId.isEmpty) return Stream.value(null);
+    return _db
+        .collection('merchant_customers')
+        .doc(customerId)
+        .snapshots()
+        .map((doc) {
+      if (!doc.exists || doc.data() == null) return null;
+      return LedgerCustomer.fromMap(doc.id, doc.data()!);
+    });
+  }
+
   /// جلب تدفق سجل الحركات لعميل محدد
   static Stream<List<LedgerEntry>> streamCustomerEntries(String merchantId, String customerId) {
     return _db
@@ -78,10 +93,15 @@ class LedgerService {
     required double amount,
     String? notes,
     List<LedgerItem>? items,
+    String? transactionId,
   }) async {
+    final finalTxId = (transactionId != null && transactionId.trim().isNotEmpty)
+        ? transactionId.trim()
+        : 'ltx_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(999999)}';
     try {
       final callable = _functions.httpsCallable('recordLedgerTransaction');
       final result = await callable.call({
+        'transactionId': finalTxId,
         'customerId': customerId,
         'type': type,
         'amount': amount,
@@ -214,30 +234,31 @@ class LedgerService {
 
   /// البحث عن المنتج بالباركود واحتساب سعر الحبة الافتراضي
   static ProductModel? findProductByBarcode(String barcode) {
-    final cleanCode = barcode.trim();
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
     if (cleanCode.isEmpty) return null;
+    final noLeadingZeros = cleanCode.replaceFirst(RegExp(r'^0+'), '');
 
-    final cachedProducts = AppCache.instance.getProducts() ?? [];
+    bool matches(String? candidate) {
+      if (candidate == null) return false;
+      final norm = ArabicNormalizer.normalizeDigits(candidate).trim();
+      if (norm.isEmpty) return false;
+      return norm == cleanCode ||
+          (noLeadingZeros.isNotEmpty &&
+              norm.replaceFirst(RegExp(r'^0+'), '') == noLeadingZeros);
+    }
+
+    final cachedProducts = AppCache.instance.getAllCachedProducts();
     for (final raw in cachedProducts) {
       final p = ProductModel.fromMap(raw);
-      // فحص الباركود الرئيسي
-      if (p.barcode != null && p.barcode!.trim() == cleanCode) {
-        return p;
-      }
-      // فحص مصفوفة الباركودات
-      if (p.allBarcodes.any((b) => b.trim() == cleanCode)) {
-        return p;
-      }
-      // فحص وحدات البيع
+      if (matches(p.barcode)) return p;
+      if (p.allBarcodes.any(matches)) return p;
       for (final u in p.units) {
-        if (u.barcode != null && u.barcode!.trim() == cleanCode) {
-          return p;
-        }
+        if (matches(u.barcode)) return p;
       }
-      // فحص المتغيرات
       for (final v in p.variants) {
-        if (v.barcode != null && v.barcode!.trim() == cleanCode) {
-          return p;
+        if (matches(v.barcode)) return p;
+        for (final vu in v.units) {
+          if (matches(vu.barcode)) return p;
         }
       }
     }
