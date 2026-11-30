@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
-// ignore: unnecessary_import
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wissal/core/services/local_storage.dart';
 import 'app_colors.dart';
 import 'app_radius.dart';
 import 'app_text_styles.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
 // مزود إدارة مظهر التطبيق (داكن/فاتح)
 final themeProvider = StateProvider<ThemeMode>((ref) {

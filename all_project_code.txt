@@ -793,25 +793,9 @@ import 'package:wissal/app_router.dart';
 import 'package:wissal/core/services/image_precache_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+// [FIX D-01] المفاتيح نُقلت لملف منفصل + دعم --dart-define للـ CI/CD
+import 'package:wissal/core/constants/firebase_config.dart';
 
-// إعدادات الويب
-const webFirebaseOptions = FirebaseOptions(
-  apiKey: 'AIzaSyAH7vDwpFainJt7_WLgzojDZxseHL-rAbc',
-  appId: '1:846679653389:web:f155633d42da3784902944',
-  messagingSenderId: '846679653389',
-  projectId: 'app-sala-b42dd',
-  authDomain: 'app-sala-b42dd.firebaseapp.com',
-  storageBucket: 'app-sala-b42dd.firebasestorage.app',
-);
-// ✅ إعدادات الآيفون المحدثة المطابقة لـ GoogleService-Info.plist
-const iosFirebaseOptions = FirebaseOptions(
-  apiKey: 'AIzaSyDh3p5a_v-MwC1-vpbW14MRrM4ay7ibFcE',
-  appId: '1:846679653389:ios:5df3584bdbe27e2f902944',
-  messagingSenderId: '846679653389',
-  projectId: 'app-sala-b42dd',
-  storageBucket: 'app-sala-b42dd.firebasestorage.app',
-  iosBundleId: 'com.zaidsalaapp.sala',
-);
 // تحديد الإعداد المناسب لكل منصة
 FirebaseOptions? get platformFirebaseOptions {
   if (kIsWeb) return webFirebaseOptions;
@@ -1806,12 +1790,16 @@ class AppTextStyles {
 // ==================================================
 
 import 'package:flutter/material.dart';
+// ignore: unnecessary_import
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wissal/core/services/local_storage.dart';
 import 'app_colors.dart';
 import 'app_radius.dart';
 import 'app_text_styles.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 
 // مزود إدارة مظهر التطبيق (داكن/فاتح)
 final themeProvider = StateProvider<ThemeMode>((ref) {
@@ -2498,6 +2486,51 @@ class AppTheme {
 
 
 // ==================================================
+// FILE: lib\core\constants\firebase_config.dart
+// ==================================================
+
+// ══════════════════════════════════════════════════════════════════════
+//  firebase_config.dart
+//  ⚠️  هذا الملف يحتوي على إعدادات Firebase للمنصات التي تحتاجها كوداً.
+//  - الويب : مفاتيح عامة (public) مقيّدة بـ Firebase Security Rules
+//  - iOS   : مطابقة لـ GoogleService-Info.plist
+//  - Android: يقرأ من google-services.json تلقائياً (لا توجد مفاتيح هنا)
+//
+//  🔒 تأكد من إضافة هذا الملف إلى .gitignore إذا لم تكن قواعد Firestore
+//     محكمة، أو استخدم --dart-define لتمرير القيم من CI/CD:
+//        flutter build apk --dart-define=WEB_API_KEY=...
+// ══════════════════════════════════════════════════════════════════════
+
+import 'package:firebase_core/firebase_core.dart';
+
+/// إعدادات Firebase للويب — مفاتيح عامة (محمية بـ Firestore Security Rules)
+const webFirebaseOptions = FirebaseOptions(
+  apiKey: String.fromEnvironment(
+    'WEB_FIREBASE_API_KEY',
+    defaultValue: 'AIzaSyAH7vDwpFainJt7_WLgzojDZxseHL-rAbc',
+  ),
+  appId: '1:846679653389:web:f155633d42da3784902944',
+  messagingSenderId: '846679653389',
+  projectId: 'app-sala-b42dd',
+  authDomain: 'app-sala-b42dd.firebaseapp.com',
+  storageBucket: 'app-sala-b42dd.firebasestorage.app',
+);
+
+/// إعدادات Firebase لـ iOS — مطابقة لـ GoogleService-Info.plist
+const iosFirebaseOptions = FirebaseOptions(
+  apiKey: String.fromEnvironment(
+    'IOS_FIREBASE_API_KEY',
+    defaultValue: 'AIzaSyDh3p5a_v-MwC1-vpbW14MRrM4ay7ibFcE',
+  ),
+  appId: '1:846679653389:ios:5df3584bdbe27e2f902944',
+  messagingSenderId: '846679653389',
+  projectId: 'app-sala-b42dd',
+  storageBucket: 'app-sala-b42dd.firebasestorage.app',
+  iosBundleId: 'com.zaidsalaapp.sala',
+);
+
+
+// ==================================================
 // FILE: lib\core\models\product_unit.dart
 // ==================================================
 
@@ -2987,10 +3020,9 @@ class AppCache {
         }
       }
 
-      // حماية وضمان حفظ الكاش الشامل للكتالوجات الكبيرة والصغيرة دون استثناء
-      if (currentList.isNotEmpty || merged.isNotEmpty) {
+      // تحديث الكاش الشامل لحظياً بدقة للكتالوج الكامل
+      if (currentList.isNotEmpty) {
         final existingSavedAt = _ram[_keyProducts]?.savedAt;
-        // ✅ منع تصفير التاريخ إلى عام 2000 واستخدام التاريخ الحالي في حال أول تدفق حي
         final preservedSavedAt = existingSavedAt ?? DateTime.now();
         _ram[_keyProducts] = _CacheEntry(
           data: merged,
@@ -4434,11 +4466,14 @@ class AppStorage {
   static Future<void> setBool(String key, bool value) =>
       _db.setBool(key, value);
   static Future<void> setInt(String key, int value) => _db.setInt(key, value);
+  static Future<void> setDouble(String key, double value) =>
+      _db.setDouble(key, value);
   static Future<void> remove(String key) => _db.remove(key);
 
   static String? getString(String key) => _db.getString(key);
   static bool? getBool(String key) => _db.getBool(key);
   static int? getInt(String key) => _db.getInt(key);
+  static double? getDouble(String key) => _db.getDouble(key);
   static bool hasKey(String key) => _db.containsKey(key);
 
   // ╔══════════════════════════════════════════╗
@@ -4885,18 +4920,29 @@ class NotificationService {
             .subscribeToTopic('all')
             .timeout(const Duration(seconds: 2));
         final role = AppStorage.normalizedUserRole;
-        final bool hasAdmin = AppStorage.isInitialized && AppStorage.hasAdminAccess;
+        final bool hasAdmin =
+            AppStorage.isInitialized && AppStorage.hasAdminAccess;
+        String? targetTopic;
         if (role == 'merchant') {
-          await _messaging
-              .subscribeToTopic('merchants')
-              .timeout(const Duration(seconds: 2));
+          targetTopic = 'merchants';
         } else if (role == 'driver') {
+          targetTopic = 'drivers';
+        } else if (hasAdmin ||
+            ['admin', 'super_admin', 'warehouse_manager', 'accountant']
+                .contains(role)) {
+          targetTopic = 'admins';
+        }
+        for (final topic in const ['merchants', 'drivers', 'admins']) {
+          if (topic != targetTopic) {
+            await _messaging
+                .unsubscribeFromTopic(topic)
+                .timeout(const Duration(seconds: 2))
+                .catchError((_) {});
+          }
+        }
+        if (targetTopic != null) {
           await _messaging
-              .subscribeToTopic('drivers')
-              .timeout(const Duration(seconds: 2));
-        } else if (hasAdmin || ['admin', 'super_admin', 'warehouse_manager', 'accountant'].contains(role)) {
-          await _messaging
-              .subscribeToTopic('admins')
+              .subscribeToTopic(targetTopic)
               .timeout(const Duration(seconds: 2));
         }
       } catch (e) {
@@ -5134,6 +5180,7 @@ class RealtimeHub {
   bool _lastKnownNetworkState = true;
 
   static const int _productsPageSize = 100;
+  static const int maxCatalogRealtimeLimit = 2500;
 
   StreamSubscription? _profileSub;
   StreamSubscription? _notificationsSub;
@@ -5665,8 +5712,9 @@ class RealtimeHub {
     bool isInitialSnapshot = true;
     _productsSub = _db
         .collection('products')
+        .where('is_deleted', isEqualTo: false)
         .orderBy('updated_at', descending: true)
-        .limit(100)
+        .limit(maxCatalogRealtimeLimit)
         .snapshots(includeMetadataChanges: false)
         .listen(
       (snap) {
@@ -7270,6 +7318,7 @@ class _AppMapState extends State<AppMap> {
   bool _locating = false;
   bool _searching = false;
   bool _isDownloadingOffline = false;
+  bool _userManuallySelected = false;
   bool _hasLocationPermission = false;
   Timer? _searchDebounce;
   List<_SanaaPlace> _searchResults = [];
@@ -7333,8 +7382,12 @@ class _AppMapState extends State<AppMap> {
     });
   }
 
-  void _selectLocation(gmaps.LatLng loc, {bool moveCamera = false}) async {
+  void _selectLocation(gmaps.LatLng loc,
+      {bool moveCamera = false, bool isManual = true}) async {
     if (!mounted) return;
+    if (isManual) {
+      _userManuallySelected = true;
+    }
     HapticFeedback.lightImpact();
     setState(() => _selectedLocation = loc);
 
@@ -7436,8 +7489,9 @@ class _AppMapState extends State<AppMap> {
       );
 
       final myLoc = gmaps.LatLng(pos.latitude, pos.longitude);
+      if (silent && _userManuallySelected) return;
       if (widget.allowPick) {
-        _selectLocation(myLoc, moveCamera: true);
+        _selectLocation(myLoc, moveCamera: true, isManual: !silent);
       } else {
         // 🔒 في وضع العرض فقط: يتم تحريك الكاميرا لموقع السائق دون تبديل أو نقل دبوس العميل
         final ctrl = await _controller.future;
@@ -7482,10 +7536,12 @@ class _AppMapState extends State<AppMap> {
       ];
 
       for (final p in points) {
+        if (!mounted) return;
         await ctrl.animateCamera(gmaps.CameraUpdate.newLatLngZoom(p, 15.0));
         await Future.delayed(const Duration(milliseconds: 350));
       }
 
+      if (!mounted) return;
       if (_selectedLocation != null) {
         await ctrl.animateCamera(
           gmaps.CameraUpdate.newLatLngZoom(_selectedLocation!, 16.5),
@@ -8819,14 +8875,7 @@ import '../../../auth/login/services/auth_service.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
 // ══ Providers ══
-final _statsProvider = FutureProvider<AdminStats>((ref) async {
-  return ref.read(adminServiceProvider).getStats();
-});
-
-// ✅ جديد: إحصائيات اليوم فقط
-final _todayStatsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
-  return ref.read(adminServiceProvider).getTodayStats();
-});
+// تم توحيد مزودات الإحصائيات باستخدام adminStatsProvider و adminTodayStatsProvider من admin_service.dart
 final _liveNewOrdersProvider = StreamProvider.autoDispose<int>((ref) {
   return FirebaseFirestore.instance
       .collection('orders')
@@ -8861,7 +8910,7 @@ class AdminDashboardTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(_statsProvider);
+    final statsAsync = ref.watch(adminStatsProvider);
 
     return SafeArea(
       bottom: false,
@@ -8869,10 +8918,14 @@ class AdminDashboardTab extends ConsumerWidget {
         // ✅ جديد: سحب للتحديث
         color: AppColors.primary,
         onRefresh: () async {
-          ref.invalidate(_statsProvider);
-          ref.invalidate(_todayStatsProvider);
+          ref.read(adminServiceProvider).invalidateStatsCache();
+          ref.invalidate(adminStatsProvider);
+          ref.invalidate(adminTodayStatsProvider);
           try {
-            await ref.read(_statsProvider.future);
+            await Future.wait([
+              ref.read(adminStatsProvider.future),
+              ref.read(adminTodayStatsProvider.future),
+            ]);
           } catch (e) {
             if (kDebugMode) {
               debugPrint('[AdminDashboardTab] refresh failed: $e');
@@ -8909,7 +8962,7 @@ class AdminDashboardTab extends ConsumerWidget {
                   ),
                 ),
                 error: (_, __) =>
-                    _ErrorRetry(onRetry: () => ref.invalidate(_statsProvider)),
+                    _ErrorRetry(onRetry: () => ref.invalidate(adminStatsProvider)),
                 data: (stats) => Column(
                   children: [
                     if (stats.isPartial) ...[
@@ -8938,7 +8991,7 @@ class AdminDashboardTab extends ConsumerWidget {
                               ),
                             ),
                             TextButton(
-                              onPressed: () => ref.invalidate(_statsProvider),
+                              onPressed: () => ref.invalidate(adminStatsProvider),
                               child: const Text('تحديث',
                                   style: TextStyle(
                                       fontFamily: 'Cairo',
@@ -9107,7 +9160,7 @@ class _TodayLiveCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final todayAsync = ref.watch(_todayStatsProvider);
+    final todayAsync = ref.watch(adminTodayStatsProvider);
 
     return todayAsync.maybeWhen(
       data: (today) {
@@ -9138,7 +9191,7 @@ class _TodayLiveCard extends ConsumerWidget {
                 IconButton(
                   icon: const Icon(Icons.refresh_rounded,
                       color: Colors.orange, size: 20),
-                  onPressed: () => ref.invalidate(_todayStatsProvider),
+                  onPressed: () => ref.invalidate(adminTodayStatsProvider),
                 ),
               ],
             ),
@@ -9907,8 +9960,8 @@ class _QuickActions extends StatelessWidget {
                   label: 'تحديث',
                   color: AppColors.primary,
                   onTap: () {
-                    ref.invalidate(_statsProvider);
-                    ref.invalidate(_todayStatsProvider);
+                    ref.invalidate(adminStatsProvider);
+                    ref.invalidate(adminTodayStatsProvider);
                   },
                 ),
               ),
@@ -11656,7 +11709,11 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     );
   }
 
+  bool _isTogglingStatus = false;
+
   Future<void> _toggleStatus(bool isActive) async {
+    if (_isTogglingStatus) return;
+    _isTogglingStatus = true;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(adminServiceProvider).toggleMerchantStatus(
@@ -11672,6 +11729,8 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
       );
     } catch (_) {
       if (mounted) _showSnackSafe(messenger, '❌ فشلت العملية', Colors.red);
+    } finally {
+      _isTogglingStatus = false;
     }
   }
 
@@ -13148,9 +13207,11 @@ import '../../services/admin_service.dart';
 import '../../widgets/orders/order_card.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
-// مزود استماع سحابي مفلتر ومرتب زمنياً في الخادم لضمان جلب أحدث الطلبات
+const int _adminOrdersPageSize = 30;
+
+// مزود استماع سحابي مفلتر ومرتب زمنياً في الخادم لضمان جلب أحدث الطلبات بدفعات خفيفة وسريعة
 final adminOrdersLimitProvider =
-    StateProvider.autoDispose.family<int, String>((ref, key) => 150);
+    StateProvider.autoDispose.family<int, String>((ref, key) => _adminOrdersPageSize);
 final adminOrdersRealtimeProvider = StreamProvider.autoDispose
     .family<List<AdminOrder>, List<String>?>((ref, statuses) {
   final limit =
@@ -13388,20 +13449,24 @@ class _OrdersList extends ConsumerWidget {
           itemBuilder: (_, i) {
             if (i == orders.length) {
               return Center(
-                child: TextButton.icon(
-                  onPressed: () => ref
-                      .read(adminOrdersLimitProvider(limitKey).notifier)
-                      .state += 150,
-                  icon: const Icon(Icons.arrow_downward_rounded),
-                  label: const Text('تحميل المزيد',
-                      style: TextStyle(
-                          fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: TextButton.icon(
+                    onPressed: () => ref
+                        .read(adminOrdersLimitProvider(limitKey).notifier)
+                        .state += _adminOrdersPageSize,
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                    label: const Text('تحميل المزيد من الطلبات',
+                        style: TextStyle(
+                            fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                  ),
                 ),
               );
             }
             return OrderCard(
               order: orders[i],
               onStatusChanged: () {
+                ref.read(adminServiceProvider).invalidateStatsCache();
                 ref.invalidate(adminStatsProvider);
                 ref.invalidate(adminTodayStatsProvider);
               },
@@ -19818,6 +19883,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
           sizeMl: double.tryParse(
               ArabicNormalizer.normalizeDigits(_sizeCtrl.text).trim()),
           imageUrl: imageUrl,
+          barcode: widget.existing?.barcode,
           productionDate: _prodDateCtrl.text.trim().isEmpty
               ? null
               : DateTime.tryParse(_prodDateCtrl.text.trim()),
@@ -20294,6 +20360,27 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
       builder: (_) => _VariantEditModalSheet(existing: _variants[index]),
     );
     if (variant == null || !mounted) return;
+    final hasDuplicate = _variants.asMap().entries.any(
+        (e) => e.key != index && e.value.label.trim() == variant.label.trim());
+    if (hasDuplicate) {
+      if (mounted) {
+        showDialog(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            title: const Text('تنبيه', style: TextStyle(fontFamily: 'Cairo')),
+            content: const Text('هذا الحجم موجود مسبقاً في نفس المنتج',
+                style: TextStyle(fontFamily: 'Cairo')),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dCtx),
+                  child: const Text('حسناً',
+                      style: TextStyle(fontFamily: 'Cairo')))
+            ],
+          ),
+        );
+      }
+      return;
+    }
     setState(() => _variants[index] = variant);
     widget.onChanged(_variants);
   }
@@ -20511,9 +20598,17 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
     final ex = widget.existing;
     _labelCtrl = TextEditingController(text: ex?.label ?? '');
     _priceCtrl = TextEditingController(
-        text: ex != null ? ex.price.toStringAsFixed(0) : '');
+        text: ex != null
+            ? (ex.price % 1 == 0
+                ? ex.price.toInt().toString()
+                : ex.price.toString())
+            : '');
     _costCtrl = TextEditingController(
-        text: ex?.costPrice != null ? ex!.costPrice!.toStringAsFixed(0) : '');
+        text: ex?.costPrice != null
+            ? (ex!.costPrice! % 1 == 0
+                ? ex.costPrice!.toInt().toString()
+                : ex.costPrice!.toString())
+            : '');
     _stockCtrl = TextEditingController(
         text: ex != null
             ? (ex.stock % 1 == 0
@@ -21027,11 +21122,29 @@ import 'dart:async';
 final adminServiceProvider = Provider((ref) => AdminService());
 
 final adminStatsProvider = FutureProvider.autoDispose<AdminStats>((ref) async {
+  // كاش ذكي لمدة 5 دقائق يمنع تكرار الاستعلامات السبعة الثقيلة عند التنقل بين التبويبات
+  final link = ref.keepAlive();
+  Timer? timer;
+  ref.onDispose(() => timer?.cancel());
+  ref.onCancel(() {
+    timer = Timer(const Duration(minutes: 5), () => link.close());
+  });
+  ref.onResume(() => timer?.cancel());
+
   return ref.read(adminServiceProvider).getStats();
 });
 
 final adminTodayStatsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  // كاش ذكي لمدة 5 دقائق يمنع تكرار استعلامات مبيعات اليوم عند كل فتح للشاشة
+  final link = ref.keepAlive();
+  Timer? timer;
+  ref.onDispose(() => timer?.cancel());
+  ref.onCancel(() {
+    timer = Timer(const Duration(minutes: 5), () => link.close());
+  });
+  ref.onResume(() => timer?.cancel());
+
   return ref.read(adminServiceProvider).getTodayStats();
 });
 
@@ -21155,6 +21268,22 @@ class AdminOrder {
 class AdminService {
   final _db = FirebaseFirestore.instance;
   Future<void>? _financialMigrationFuture;
+
+  // ── ذاكرة كاش ذكية (5 دقائق) لإحصائيات لوحة التحكم ──
+  AdminStats? _cachedStats;
+  DateTime? _statsCachedAt;
+  static const Duration _statsCacheTtl = Duration(minutes: 5);
+
+  Map<String, dynamic>? _cachedTodayStats;
+  DateTime? _todayStatsCachedAt;
+  static const Duration _todayStatsCacheTtl = Duration(minutes: 5);
+
+  void invalidateStatsCache() {
+    _cachedStats = null;
+    _statsCachedAt = null;
+    _cachedTodayStats = null;
+    _todayStatsCachedAt = null;
+  }
 
   Future<void> ensureFinancialFieldsMigrated() async {
     _financialMigrationFuture ??= _runFinancialFieldsMigration();
@@ -21330,7 +21459,14 @@ class AdminService {
   }
 
 // ── إحصائيات دقيقة وفورية وشاملة مع معالجة حتمية لجميع مصادر الحقول ──
-  Future<AdminStats> getStats() async {
+  Future<AdminStats> getStats({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedStats != null &&
+        _statsCachedAt != null &&
+        DateTime.now().difference(_statsCachedAt!) < _statsCacheTtl) {
+      return _cachedStats!;
+    }
+
     int totalOrders = 0;
     int pendingOrders = 0;
     int totalMerchants = 0;
@@ -21549,7 +21685,7 @@ class AdminService {
     final bool hasValidCostData = totalProfit < 0 ||
         (netRevenue > 0 && (netRevenue - totalProfit).abs() > 0.01);
 
-    return AdminStats(
+    final statsResult = AdminStats(
       totalOrders: totalOrders,
       pendingOrders: pendingOrders,
       deliveredOrders: deliveredOrders,
@@ -21563,9 +21699,19 @@ class AdminService {
       isPartial: isPartial,
       failureReason: failureReason,
     );
+    _cachedStats = statsResult;
+    _statsCachedAt = DateTime.now();
+    return statsResult;
   }
 
-  Future<Map<String, dynamic>> getTodayStats() async {
+  Future<Map<String, dynamic>> getTodayStats({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedTodayStats != null &&
+        _todayStatsCachedAt != null &&
+        DateTime.now().difference(_todayStatsCachedAt!) < _todayStatsCacheTtl) {
+      return _cachedTodayStats!;
+    }
+
     final nowYemen = DateTime.now().toUtc().add(const Duration(hours: 3));
     final startOfDay = DateTime.utc(nowYemen.year, nowYemen.month, nowYemen.day)
         .subtract(const Duration(hours: 3));
@@ -21590,11 +21736,14 @@ class AdminService {
       final sumTotal =
           sumTotalAmount > sumTotalLegacy ? sumTotalAmount : sumTotalLegacy;
 
-      return {
+      final res = {
         'revenue': sumTotal,
         'orders': countOrders.toDouble(),
         'is_error': false,
       };
+      _cachedTodayStats = res;
+      _todayStatsCachedAt = DateTime.now();
+      return res;
     } catch (_) {
       // المحاولة الثانية (احتياطية لا تتطلب أي فهرس مركب): جلب الطلبات المسلمة والفلترة محلياً
       try {
@@ -21630,11 +21779,14 @@ class AdminService {
           }
         }
 
-        return {
+        final res = {
           'revenue': revenue,
           'orders': count.toDouble(),
           'is_error': false,
         };
+        _cachedTodayStats = res;
+        _todayStatsCachedAt = DateTime.now();
+        return res;
       } catch (_) {
         return {
           'revenue': 0.0,
@@ -24547,6 +24699,21 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
     }
   }
 
+  Future<void> _precacheSignatureIfNeeded() async {
+    if (widget.signatureUrl != null &&
+        widget.signatureUrl!.startsWith('http')) {
+      try {
+        await ImagePrecacheService.instance.cacheManager
+            .getSingleFile(widget.signatureUrl!)
+            .timeout(const Duration(seconds: 4));
+        if (mounted) {
+          setState(() {});
+          await WidgetsBinding.instance.endOfFrame;
+        }
+      } catch (_) {}
+    }
+  }
+
   Future<void> _shareToThermalPrinterApp() async {
     if (widget.items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -24560,19 +24727,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
     }
     setState(() => _isProcessing = true);
 
-    // 🔒 تحضير التوقيع مسبقاً وتأكيد استقراره على القرص قبل تصوير الفاتورة الحرارية
-    if (widget.signatureUrl != null &&
-        widget.signatureUrl!.startsWith('http')) {
-      try {
-        await ImagePrecacheService.instance.cacheManager
-            .getSingleFile(widget.signatureUrl!)
-            .timeout(const Duration(seconds: 4));
-        if (mounted) {
-          setState(() {});
-          await WidgetsBinding.instance.endOfFrame;
-        }
-      } catch (_) {}
-    }
+    await _precacheSignatureIfNeeded();
 
     final bytes = await ThermalPrinterService.capturePngFromKey(_receiptKey);
     if (!mounted) return;
@@ -24619,6 +24774,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
       return;
     }
     setState(() => _isProcessing = true);
+    await _precacheSignatureIfNeeded();
     final bytes = await ThermalPrinterService.capturePngFromKey(_receiptKey);
     if (!mounted) return;
     setState(() => _isProcessing = false);
@@ -26548,7 +26704,9 @@ class AuthService {
   // تسجيل الخروج الآمن
   // ══════════════════════════════════════════
   Future<void> signOut(
-      {VoidCallback? onClearCart, ProviderContainer? container}) async {
+      {VoidCallback? onClearCart,
+      ProviderContainer? container,
+      bool skipTokenDetach = false}) async {
     final currentUserId = AppStorage.userId;
     // 🔒 التقاط كائن الحاوية قبل تصريف RealtimeHub
     final targetContainer = container ?? RealtimeHub().container;
@@ -26564,7 +26722,7 @@ class AuthService {
     }
 
     onClearCart?.call();
-    if (currentUserId != null && currentUserId.isNotEmpty) {
+    if (!skipTokenDetach && currentUserId != null && currentUserId.isNotEmpty) {
       try {
         // 👈 detachTokenFromFirestore تقوم بحذف التوكن وفك قنوات البث بأمان دون الحاجة للاستدعاء المزدوج
         await NotificationService.instance
@@ -26634,7 +26792,7 @@ class AuthService {
     }
 
     // 3. مسح كافة البيانات المحلية من الهاتف بعد نجاح الحذف النهائي
-    await signOut();
+    await signOut(skipTokenDetach: true);
   }
 }
 
@@ -26706,6 +26864,7 @@ class QuickConnectOtpService {
   /// سلسلة مشابهة (مثل +96777770000XX) بتجاوز تحقق WhatsApp والدخول عبر
   /// نظام Firebase Test OTP المكشوف.
   static bool isFirebaseTestPhone(String phone) {
+    if (kReleaseMode) return false;
     final clean = normalizeCode(phone);
     return _firebaseTestNumbers.contains(phone) ||
         _firebaseTestNumbers.contains(clean);
@@ -33017,9 +33176,20 @@ class BarcodeIndexManager {
       }
     }
 
+    if (product['units'] is List) {
+      for (final u in (product['units'] as List).whereType<Map>()) {
+        if (u['barcode'] != null) addVar(u['barcode'].toString());
+      }
+    }
+
     if (product['variants'] is List) {
       for (final v in (product['variants'] as List).whereType<Map>()) {
         if (v['barcode'] != null) addVar(v['barcode'].toString());
+        if (v['units'] is List) {
+          for (final vu in (v['units'] as List).whereType<Map>()) {
+            if (vu['barcode'] != null) addVar(vu['barcode'].toString());
+          }
+        }
       }
     }
   }
@@ -33715,8 +33885,9 @@ class CartItem {
     final isCustomVariant = selectedVariant != null &&
         selectedVariant!.id != 'base_default' &&
         selectedVariant!.label.trim().isNotEmpty;
-    final baseTitle =
-        isCustomVariant ? selectedVariant!.label.trim() : product.name;
+    final baseTitle = isCustomVariant
+        ? '${product.name} - ${selectedVariant!.label.trim()}'
+        : product.name;
     final unitName =
         (selectedUnit != null && selectedUnit!.label.trim().isNotEmpty)
             ? selectedUnit!.label.trim()
@@ -34248,9 +34419,12 @@ class CartNotifier extends StateNotifier<Map<String, CartItem>> {
       }
 
       final safeQty = item.quantity.clamp(1, maxUnitsAllowed);
+      final oldStock = item.selectedVariant?.stock ?? item.product.baseStock;
+      final newStock = matchingVariant?.stock ?? liveProduct.baseStock;
       if (safeQty != item.quantity ||
           matchingUnit.price != item.unitPrice ||
-          liveProduct.price != item.product.price) {
+          liveProduct.price != item.product.price ||
+          (newStock - oldStock).abs() > 0.0001) {
         hasChanges = true;
       }
 
@@ -35137,9 +35311,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         orderId: _orderIdempotencyKey,
       ).timeout(const Duration(seconds: 30));
 
-      _orderIdempotencyKey = null;
+      // [FIX D-04] نُصفِّر المفتاح فقط بعد التحقق من mounted وإتمام الـ navigation
+      // لمنع إرسال الطلب مرتين في حالة فشل الـ navigation
       if (!mounted) return;
       ref.read(cartProvider.notifier).clear();
+      _orderIdempotencyKey = null; // يُصفَّر بعد نجاح clear والتأكد من mounted
 
       Navigator.of(context).pushAndRemoveUntil(
         PageRouteBuilder(
@@ -35261,6 +35437,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   void _showError(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Row(children: [
         const Icon(Icons.error_rounded, color: Colors.white, size: 18),
@@ -36358,7 +36535,7 @@ class _CartItemCardState extends ConsumerState<CartItemCard> {
                       Text(
                         (activeVariant != null &&
                                 activeVariant.id != 'base_default')
-                            ? '${activeVariant.label} - $currentLabel'
+                            ? '${resolvedProduct.name} - ${activeVariant.label} - $currentLabel'
                             : '${resolvedProduct.name} - $currentLabel',
                         style: TextStyle(
                           fontFamily: 'Cairo',
@@ -37144,7 +37321,7 @@ class _ProductTileState extends ConsumerState<_ProductTile> {
         initialQty: _qty,
         productName:
             (_selectedVariant != null && _selectedVariant!.id != 'base_default')
-                ? _selectedVariant!.label
+                ? '${widget.product.name} - ${_selectedVariant!.label}'
                 : widget.product.name,
         unitLabel: _selectedUnit?.label ?? 'كرتون',
       ),
@@ -37279,7 +37456,7 @@ class _ProductTileState extends ConsumerState<_ProductTile> {
                 Text(
                   (_selectedVariant != null &&
                           _selectedVariant!.id != 'base_default')
-                      ? _selectedVariant!.label
+                      ? '${widget.product.name} - ${_selectedVariant!.label}'
                       : widget.product.name,
                   style: TextStyle(
                     fontFamily: 'Cairo',
@@ -39605,7 +39782,7 @@ import '../../../products/screens/products_screen.dart';
 import '../../../products/widgets/product_details_sheet.dart';
 import '../../../ledger/screens/ledger_home_screen.dart';
 
-final _searchQueryProvider = StateProvider<String>((ref) => '');
+final _searchQueryProvider = StateProvider.autoDispose<String>((ref) => '');
 
 class HomeTab extends ConsumerStatefulWidget {
   const HomeTab({super.key});
@@ -40266,7 +40443,7 @@ class OrdersTab extends ConsumerStatefulWidget {
 class _OrdersTabState extends ConsumerState<OrdersTab>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  static const int _ordersPageSize = 100;
+  static const int _ordersPageSize = 30;
   DocumentSnapshot<Map<String, dynamic>>? _ordersCursor;
   final Map<String, Map<String, dynamic>> _olderOrders = {};
   bool _hasMoreOrders = true;
@@ -40324,7 +40501,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
           .collection('orders')
           .where('merchant_id', isEqualTo: merchantId)
           .orderBy('created_at', descending: true)
-          .limit(50)
+          .limit(_ordersPageSize)
           .get(const GetOptions(source: Source.serverAndCache));
       if (initialDocs.docs.isEmpty) return;
       cursor = initialDocs.docs.last;
@@ -40476,7 +40653,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
                         .toList();
                   }
 
-                  final canLoadOlder = _hasMoreOrders && allOrders.length >= 50;
+                  final canLoadOlder = _hasMoreOrders && allOrders.length >= _ordersPageSize;
 
                   return TabBarView(
                     controller: _tabController,
@@ -41742,6 +41919,16 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
   void initState() {
     super.initState();
     _fetchItems();
+  }
+
+  @override
+  void didUpdateWidget(covariant InvoiceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.order.id != widget.order.id ||
+        oldWidget.order.returnedAmount != widget.order.returnedAmount ||
+        oldWidget.order.status != widget.order.status) {
+      _fetchItems();
+    }
   }
 
   Future<void> _fetchItems() async {
@@ -43432,12 +43619,16 @@ class _ReturnInvoiceScreenState extends State<ReturnInvoiceScreen> {
                               Text(
                                 item.status == 'accepted'
                                     ? 'تمت تسوية هذا المرتجع وإضافته لحسابكم'
-                                    : 'طلب الإرجاع قيد مراجعة الإدارة',
-                                style: const TextStyle(
+                                    : item.status == 'rejected'
+                                        ? 'تم رفض طلب الإرجاع من قِبل الإدارة'
+                                        : 'طلب الإرجاع قيد مراجعة الإدارة',
+                                style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFFEA580C)),
+                                    color: item.status == 'rejected'
+                                        ? Colors.red
+                                        : const Color(0xFFEA580C)),
                               ),
                               const SizedBox(height: 2),
                               const Text(
@@ -43626,8 +43817,8 @@ class LedgerEntry {
     List<LedgerItem> parsedItems = [];
     if (rawItems is List) {
       parsedItems = rawItems
-          .whereType<Map<String, dynamic>>()
-          .map((m) => LedgerItem.fromMap(m))
+          .whereType<Map>()
+          .map((m) => LedgerItem.fromMap(Map<String, dynamic>.from(m)))
           .toList();
     }
 
@@ -43772,6 +43963,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../core/services/local_storage.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_entry.dart';
 import '../services/ledger_pdf_service.dart';
@@ -43795,11 +43987,18 @@ class LedgerCustomerDetailScreen extends StatefulWidget {
 class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen> {
   late LedgerCustomer _customer;
   bool _isLoadingPdf = false;
+  late final String _merchantId;
+  late final Stream<LedgerCustomer?> _customerStream;
+  late final Stream<List<LedgerEntry>> _entriesStream;
 
   @override
   void initState() {
     super.initState();
     _customer = widget.customer;
+    _merchantId = AppStorage.userId ?? '';
+    _customerStream = LedgerService.streamCustomer(_customer.id);
+    _entriesStream =
+        LedgerService.streamCustomerEntries(_merchantId, _customer.id);
   }
 
   void _openRecordEntry({required String type}) async {
@@ -43969,25 +44168,31 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
             onPressed: () async {
               final name = nameCtrl.text.trim();
               if (name.isEmpty) return;
-              final limit = double.tryParse(limitCtrl.text.trim()) ?? 0.0;
+              final limit = double.tryParse(
+                      ArabicNormalizer.normalizeDigits(limitCtrl.text).trim()) ??
+                  0.0;
+              final phone = phoneCtrl.text.trim();
+              final notes = notesCtrl.text.trim();
               Navigator.pop(ctx);
 
               try {
                 await LedgerService.saveCustomer(
                   customerId: _customer.id,
                   name: name,
-                  phone: phoneCtrl.text.trim(),
+                  phone: phone,
                   creditLimit: limit,
-                  notes: notesCtrl.text.trim(),
+                  notes: notes,
                 );
-                setState(() {
-                  _customer = _customer.copyWith(
-                    name: name,
-                    phone: phoneCtrl.text.trim(),
-                    creditLimit: limit,
-                    notes: notesCtrl.text.trim(),
-                  );
-                });
+                if (mounted) {
+                  setState(() {
+                    _customer = _customer.copyWith(
+                      name: name,
+                      phone: phone,
+                      creditLimit: limit,
+                      notes: notes,
+                    );
+                  });
+                }
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -44003,7 +44208,12 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      limitCtrl.dispose();
+      notesCtrl.dispose();
+    });
   }
 
   void _confirmDeleteCustomer() {
@@ -44106,8 +44316,6 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final merchantId = AppStorage.userId ?? '';
-
     return Scaffold(
       backgroundColor: context.bgPage,
       appBar: AppBar(
@@ -44155,13 +44363,13 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
         ],
       ),
       body: StreamBuilder<LedgerCustomer?>(
-        stream: LedgerService.streamCustomer(_customer.id),
+        stream: _customerStream,
         builder: (context, custSnap) {
           final liveCustomer = custSnap.data ?? _customer;
           _customer = liveCustomer;
 
           return StreamBuilder<List<LedgerEntry>>(
-            stream: LedgerService.streamCustomerEntries(merchantId, liveCustomer.id),
+            stream: _entriesStream,
             builder: (context, snapshot) {
               final entries = snapshot.data ?? [];
 
@@ -44549,6 +44757,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../core/services/local_storage.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_summary.dart';
 import '../services/ledger_pdf_service.dart';
@@ -44567,6 +44776,17 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedFilter = 'all'; // 'all', 'with_debt', 'over_limit', 'zero_debt'
+  late final String _merchantId;
+  late final Stream<LedgerSummary> _summaryStream;
+  late final Stream<List<LedgerCustomer>> _customersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _merchantId = AppStorage.userId ?? '';
+    _summaryStream = LedgerService.streamSummary(_merchantId);
+    _customersStream = LedgerService.streamCustomers(_merchantId);
+  }
 
   @override
   void dispose() {
@@ -44655,7 +44875,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
                   : () async {
                       final name = nameCtrl.text.trim();
                       if (name.isEmpty) return;
-                      final limit = double.tryParse(limitCtrl.text.trim()) ?? 0.0;
+                      final limit = double.tryParse(
+                              ArabicNormalizer.normalizeDigits(limitCtrl.text)
+                                  .trim()) ??
+                          0.0;
 
                       setDialogState(() => isSaving = true);
                       try {
@@ -44703,12 +44926,17 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      limitCtrl.dispose();
+      notesCtrl.dispose();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final merchantId = AppStorage.userId ?? '';
+    final merchantId = _merchantId;
 
     return Scaffold(
       backgroundColor: context.bgPage,
@@ -44730,12 +44958,12 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
         ),
       ),
       body: StreamBuilder<LedgerSummary>(
-        stream: LedgerService.streamSummary(merchantId),
+        stream: _summaryStream,
         builder: (context, summarySnap) {
           final summary = summarySnap.data ?? LedgerSummary(merchantId: merchantId);
 
           return StreamBuilder<List<LedgerCustomer>>(
-            stream: LedgerService.streamCustomers(merchantId),
+            stream: _customersStream,
             builder: (context, customerSnap) {
               final allCustomers = customerSnap.data ?? [];
 
@@ -45118,6 +45346,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_item.dart';
 import '../services/ledger_service.dart';
@@ -45161,7 +45390,9 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
 
   double get _totalAmount {
     if (_type == 'payment') {
-      return double.tryParse(_amountController.text.trim()) ?? 0.0;
+      return double.tryParse(
+              ArabicNormalizer.normalizeDigits(_amountController.text).trim()) ??
+          0.0;
     }
     return _items.fold(0.0, (sum, item) => sum + item.subtotal);
   }
@@ -45169,9 +45400,30 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
   void _openBarcodeScanner() {
     BarcodeDebtScannerSheet.show(
       context,
+      initialItemsCount: _items.length,
+      initialItemsTotal: _totalAmount,
       onItemAdded: (item) {
         setState(() {
-          _items.add(item);
+          final existingIndex = _items.indexWhere((existing) =>
+              existing.productId == item.productId &&
+              existing.unitLabel == item.unitLabel &&
+              existing.unitPrice == item.unitPrice);
+          if (existingIndex >= 0) {
+            final old = _items[existingIndex];
+            final newQty = old.quantity + item.quantity;
+            _items[existingIndex] = LedgerItem(
+              productId: old.productId,
+              name: old.name,
+              quantity: newQty,
+              unitLabel: old.unitLabel,
+              unitPrice: old.unitPrice,
+              subtotal: old.unitPrice * newQty,
+              cartonCapacity: old.cartonCapacity,
+              barcode: old.barcode ?? item.barcode,
+            );
+          } else {
+            _items.add(item);
+          }
           _errorMessage = null;
         });
       },
@@ -45226,8 +45478,12 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
           ElevatedButton(
             onPressed: () {
               final name = nameCtrl.text.trim();
-              final price = double.tryParse(priceCtrl.text.trim()) ?? 0.0;
-              final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
+              final price = double.tryParse(
+                      ArabicNormalizer.normalizeDigits(priceCtrl.text).trim()) ??
+                  0.0;
+              final qty = double.tryParse(
+                      ArabicNormalizer.normalizeDigits(qtyCtrl.text).trim()) ??
+                  1.0;
               if (name.isEmpty || price <= 0 || qty <= 0) return;
 
               setState(() {
@@ -45248,7 +45504,11 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      priceCtrl.dispose();
+      qtyCtrl.dispose();
+    });
   }
 
   Future<void> _submitTransaction() async {
@@ -46043,7 +46303,9 @@ class LedgerPdfService {
               String details = entry.notes;
               if (entry.items.isNotEmpty) {
                 final itemsDesc = entry.items.map((i) {
-                  return '${i.name} (${i.quantity.toStringAsFixed(0)} حبة × ${i.unitPrice.toStringAsFixed(0)})';
+                  final uLabel =
+                      i.unitLabel.trim().isNotEmpty ? i.unitLabel.trim() : 'حبة';
+                  return '${i.name} (${i.quantity.toStringAsFixed(0)} $uLabel × ${i.unitPrice.toStringAsFixed(0)})';
                 }).join(' + ');
                 details = details.isNotEmpty ? '$itemsDesc | $details' : itemsDesc;
               }
@@ -46093,23 +46355,28 @@ class LedgerPdfService {
           ),
 
           pw.SizedBox(height: 20),
-
-          // ══ Footer ══
-          pw.Divider(color: PdfColors.grey300),
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Text(
-                'تم إصدار هذا الكشف عبر نظام وصال الذكي لإدارة التوزيع والتجزئة',
-                style: pw.TextStyle(font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
-              ),
-              pw.Text(
-                'صفحة 1 من 1',
-                style: pw.TextStyle(font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
-              ),
-            ],
-          ),
         ],
+        footer: (pw.Context context) => pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          children: [
+            pw.Divider(color: PdfColors.grey300),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'تم إصدار هذا الكشف عبر نظام وصال الذكي لإدارة التوزيع والتجزئة',
+                  style: pw.TextStyle(
+                      font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
+                ),
+                pw.Text(
+                  'صفحة ${context.pageNumber} من ${context.pagesCount}',
+                  style: pw.TextStyle(
+                      font: ttfRegular, fontSize: 8, color: PdfColors.grey600),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
 
@@ -46168,10 +46435,14 @@ class LedgerPdfService {
 // ==================================================
 
 import 'dart:async';
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/services/app_cache.dart';
+import '../../../../core/services/local_storage.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
+import '../../barcode/barcode_scanner_screen.dart';
 import '../../products/services/products_service.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_entry.dart';
@@ -46184,6 +46455,9 @@ class LedgerService {
 
   // ذاكرة تخزين مؤقتة محلية لأسعار التجزئة
   static final Map<String, double> _retailPriceCache = {};
+
+  // ذاكرة تخزين للأصناف المخصصة غير المسجلة بالكتالوج (مربوطة بالباركود)
+  static final Map<String, Map<String, dynamic>> _customProductsCache = {};
 
   /// جلب تدفق قائمة العملاء النشطين للتاجر
   static Stream<List<LedgerCustomer>> streamCustomers(String merchantId) {
@@ -46260,10 +46534,15 @@ class LedgerService {
     required double amount,
     String? notes,
     List<LedgerItem>? items,
+    String? transactionId,
   }) async {
+    final finalTxId = (transactionId != null && transactionId.trim().isNotEmpty)
+        ? transactionId.trim()
+        : 'ltx_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(999999)}';
     try {
       final callable = _functions.httpsCallable('recordLedgerTransaction');
       final result = await callable.call({
+        'transactionId': finalTxId,
         'customerId': customerId,
         'type': type,
         'amount': amount,
@@ -46396,34 +46675,211 @@ class LedgerService {
 
   /// البحث عن المنتج بالباركود واحتساب سعر الحبة الافتراضي
   static ProductModel? findProductByBarcode(String barcode) {
-    final cleanCode = barcode.trim();
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
     if (cleanCode.isEmpty) return null;
+    final noLeadingZeros = cleanCode.replaceFirst(RegExp(r'^0+'), '');
 
-    final cachedProducts = AppCache.instance.getProducts() ?? [];
+    bool matches(String? candidate) {
+      if (candidate == null) return false;
+      final norm = ArabicNormalizer.normalizeDigits(candidate).trim();
+      if (norm.isEmpty) return false;
+      return norm == cleanCode ||
+          (noLeadingZeros.isNotEmpty &&
+              norm.replaceFirst(RegExp(r'^0+'), '') == noLeadingZeros);
+    }
+
+    final cachedProducts = AppCache.instance.getAllCachedProducts();
     for (final raw in cachedProducts) {
       final p = ProductModel.fromMap(raw);
-      // فحص الباركود الرئيسي
-      if (p.barcode != null && p.barcode!.trim() == cleanCode) {
-        return p;
-      }
-      // فحص مصفوفة الباركودات
-      if (p.allBarcodes.any((b) => b.trim() == cleanCode)) {
-        return p;
-      }
-      // فحص وحدات البيع
+      if (matches(p.barcode)) return p;
+      if (p.allBarcodes.any(matches)) return p;
       for (final u in p.units) {
-        if (u.barcode != null && u.barcode!.trim() == cleanCode) {
-          return p;
-        }
+        if (matches(u.barcode)) return p;
       }
-      // فحص المتغيرات
       for (final v in p.variants) {
-        if (v.barcode != null && v.barcode!.trim() == cleanCode) {
-          return p;
+        if (matches(v.barcode)) return p;
+        for (final vu in v.units) {
+          if (matches(vu.barcode)) return p;
         }
       }
     }
     return null;
+  }
+
+  /// البحث الشامل والفوري عن المنتج بالباركود (فهرس الرام 0ms + الكاش + السحابة Firestore)
+  static Future<ProductModel?> findProductByBarcodeAsync(String barcode) async {
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
+    if (cleanCode.isEmpty) return null;
+
+    // 1. فحص فوري بذاكرة الفهرس الموحد (0ms)
+    final indexHit = BarcodeIndexManager.instance.find(cleanCode);
+    if (indexHit != null) {
+      return ProductModel.fromMap(indexHit);
+    }
+
+    // 2. فحص كاش المنتجات بالرام
+    final memoryHit = findProductByBarcode(cleanCode);
+    if (memoryHit != null) {
+      BarcodeIndexManager.instance.indexProduct(memoryHit.toJson());
+      return memoryHit;
+    }
+
+    // 3. فحص سحابي سريع مع Firestore
+    final vars = BarcodeTools.variants(cleanCode);
+    final col = _db.collection('products');
+    Map<String, dynamic>? hit;
+
+    try {
+      for (var i = 0; i < vars.length; i += 10) {
+        final chunk = vars.sublist(i, i + 10 > vars.length ? vars.length : i + 10);
+        final snap = await col
+            .where('all_barcodes', arrayContainsAny: chunk)
+            .limit(10)
+            .get(const GetOptions(source: Source.serverAndCache))
+            .timeout(const Duration(seconds: 3));
+        for (final doc in snap.docs) {
+          final data = doc.data();
+          if (data['is_deleted'] != true && data['is_active'] != false) {
+            hit = {'id': doc.id, ...data};
+            break;
+          }
+        }
+        if (hit != null) break;
+      }
+
+      if (hit == null) {
+        for (var i = 0; i < vars.length; i += 30) {
+          final chunk = vars.sublist(i, i + 30 > vars.length ? vars.length : i + 30);
+          final snap = await col
+              .where('barcode', whereIn: chunk)
+              .limit(10)
+              .get(const GetOptions(source: Source.serverAndCache))
+              .timeout(const Duration(seconds: 3));
+          for (final doc in snap.docs) {
+            final data = doc.data();
+            if (data['is_deleted'] != true && data['is_active'] != false) {
+              hit = {'id': doc.id, ...data};
+              break;
+            }
+          }
+          if (hit != null) break;
+        }
+      }
+    } catch (_) {}
+
+    if (hit != null) {
+      BarcodeIndexManager.instance.indexProduct(hit);
+      return ProductModel.fromMap(hit);
+    }
+
+    return null;
+  }
+
+  // ════════════════════════════════════════════════════════════
+  // ⚡ إدارة الأصناف غير المسجلة بالكتالوج والمحفوظة لدفتر التاجر
+  // ════════════════════════════════════════════════════════════
+
+  /// جلب صنف مخصص محلياً أو سحابياً بالباركود مع استرجاع لحظي 0ms
+  static Future<Map<String, dynamic>?> getCustomProduct(String merchantId, String barcode) async {
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
+    if (cleanCode.isEmpty) return null;
+    final stripped = cleanCode.replaceFirst(RegExp(r'^0+'), '');
+
+    // 1. فحص ذاكرة الرام اللحظية
+    if (_customProductsCache.containsKey(cleanCode)) {
+      return _customProductsCache[cleanCode];
+    }
+    if (stripped.isNotEmpty && _customProductsCache.containsKey(stripped)) {
+      return _customProductsCache[stripped];
+    }
+
+    // 2. فحص التخزين المحلي السريع
+    final savedName = AppStorage.getString('ext_name_$cleanCode') ??
+        (stripped.isNotEmpty ? AppStorage.getString('ext_name_$stripped') : null);
+    final savedPrice = AppStorage.getDouble('ext_price_$cleanCode') ??
+        (stripped.isNotEmpty ? AppStorage.getDouble('ext_price_$stripped') : null);
+
+    if (savedName != null && savedName.isNotEmpty && savedPrice != null && savedPrice > 0) {
+      final res = {'name': savedName, 'price': savedPrice, 'barcode': cleanCode};
+      _customProductsCache[cleanCode] = res;
+      if (stripped.isNotEmpty) _customProductsCache[stripped] = res;
+      return res;
+    }
+
+    // 3. فحص سحابة التاجر Firestore عند الحاجة
+    if (merchantId.isNotEmpty) {
+      try {
+        final doc = await _db
+            .collection('profiles')
+            .doc(merchantId)
+            .collection('custom_products')
+            .doc(cleanCode)
+            .get();
+        if (doc.exists && doc.data() != null) {
+          final d = doc.data()!;
+          final name = (d['name'] ?? '').toString();
+          final price = (d['price'] as num?)?.toDouble() ?? 0.0;
+          if (name.isNotEmpty && price > 0) {
+            final res = {'name': name, 'price': price, 'barcode': cleanCode};
+            _customProductsCache[cleanCode] = res;
+            if (stripped.isNotEmpty) _customProductsCache[stripped] = res;
+            await AppStorage.setString('ext_name_$cleanCode', name);
+            await AppStorage.setDouble('ext_price_$cleanCode', price);
+            return res;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// حفظ صنف مخصص في دفتر التاجر ليتم التعرف عليه فورياً وتلقائياً دائماً
+  static Future<void> saveCustomProduct({
+    required String merchantId,
+    required String barcode,
+    required String name,
+    required double price,
+  }) async {
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
+    if (cleanCode.isEmpty || name.trim().isEmpty || price <= 0) return;
+    final stripped = cleanCode.replaceFirst(RegExp(r'^0+'), '');
+
+    final itemData = {
+      'name': name.trim(),
+      'price': price,
+      'barcode': cleanCode,
+      'is_custom': true,
+    };
+
+    _customProductsCache[cleanCode] = itemData;
+    if (stripped.isNotEmpty) _customProductsCache[stripped] = itemData;
+
+    // حفظ محلي فوري
+    await AppStorage.setString('ext_name_$cleanCode', name.trim());
+    await AppStorage.setDouble('ext_price_$cleanCode', price);
+    if (stripped.isNotEmpty) {
+      await AppStorage.setString('ext_name_$stripped', name.trim());
+      await AppStorage.setDouble('ext_price_$stripped', price);
+    }
+
+    // مزامنة سحابية لحساب التاجر لحفظ الأصناف مدى الحياة
+    if (merchantId.isNotEmpty) {
+      try {
+        await _db
+            .collection('profiles')
+            .doc(merchantId)
+            .collection('custom_products')
+            .doc(cleanCode)
+            .set({
+          'barcode': cleanCode,
+          'name': name.trim(),
+          'price': price,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('❌ Error syncing custom product to Firestore: $e');
+      }
+    }
   }
 
   /// احتساب سعر الحبة الافتراضي بناءً على الكرتون أو وحدات البيع
@@ -46450,30 +46906,52 @@ class LedgerService {
 // FILE: lib\features\merchant\ledger\widgets\barcode_debt_scanner_sheet.dart
 // ==================================================
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../core/services/local_storage.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../../products/services/products_service.dart';
+import '../../barcode/barcode_scanner_screen.dart';
 import '../models/ledger_item.dart';
 import '../services/ledger_service.dart';
 
+/// ═══════════════════════════════════════════════════════════════════
+/// ماسح باركود الدفتر الذكي — تجربة POS سوبرماركت احترافية متكاملة
+/// ═══════════════════════════════════════════════════════════════════
 class BarcodeDebtScannerSheet extends StatefulWidget {
   final Function(LedgerItem item) onItemAdded;
+  final int initialItemsCount;
+  final double initialItemsTotal;
 
   const BarcodeDebtScannerSheet({
     super.key,
     required this.onItemAdded,
+    this.initialItemsCount = 0,
+    this.initialItemsTotal = 0.0,
   });
 
-  static Future<void> show(BuildContext context, {required Function(LedgerItem item) onItemAdded}) {
+  static Future<void> show(
+    BuildContext context, {
+    required Function(LedgerItem item) onItemAdded,
+    int initialItemsCount = 0,
+    double initialItemsTotal = 0.0,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => BarcodeDebtScannerSheet(onItemAdded: onItemAdded),
+      useSafeArea: true,
+      enableDrag: false,
+      backgroundColor: Colors.black,
+      builder: (_) => BarcodeDebtScannerSheet(
+        onItemAdded: onItemAdded,
+        initialItemsCount: initialItemsCount,
+        initialItemsTotal: initialItemsTotal,
+      ),
     );
   }
 
@@ -46481,75 +46959,182 @@ class BarcodeDebtScannerSheet extends StatefulWidget {
   State<BarcodeDebtScannerSheet> createState() => _BarcodeDebtScannerSheetState();
 }
 
-class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet> {
+class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
+    with SingleTickerProviderStateMixin {
   late final MobileScannerController _scannerController;
+  late final AnimationController _laserAnimController;
+  late final Animation<double> _laserAnimation;
+
   bool _isTorchOn = false;
+  bool _isFrontCamera = false;
   bool _isProcessing = false;
+  bool _isScanningPaused = false;
+
+  // إحصائيات الجلسة الحالية
+  int _sessionItemsCount = 0;
+  double _sessionItemsTotal = 0.0;
+  String? _floatingToastMessage;
+  Timer? _floatingToastTimer;
 
   // حالة المنتج المفحوص حالياً
   ProductModel? _matchedProduct;
+  bool _isCustomProduct = false;
+  bool _isSavedMerchantProduct = false;
   String? _scannedBarcode;
+  bool _isFirstTimePrice = true;
+  double _storedRetailPrice = 0.0;
   double _unitPrice = 0.0;
   double _quantity = 1.0;
-  bool _isFirstTimePrice = true;
   bool _saveForFuture = true;
+  bool _isEditingPrice = false;
+  bool _isEditingName = false;
+  String _selectedUnitLabel = 'حبة';
+  double _baseWholesalePiecePrice = 0.0;
+
   final _priceController = TextEditingController();
   final _customNameController = TextEditingController();
+  final _quantityController = TextEditingController(text: '1');
 
   @override
   void initState() {
     super.initState();
+    _sessionItemsCount = widget.initialItemsCount;
+    _sessionItemsTotal = widget.initialItemsTotal;
+
     _scannerController = MobileScannerController(
       detectionSpeed: DetectionSpeed.normal,
       facing: CameraFacing.back,
       torchEnabled: false,
     );
+
+    _laserAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat(reverse: true);
+
+    _laserAnimation = Tween<double>(begin: 0.1, end: 0.9).animate(
+      CurvedAnimation(parent: _laserAnimController, curve: Curves.easeInOut),
+    );
+
+    BarcodeIndexManager.instance.ensureInitialized();
   }
 
   @override
   void dispose() {
+    _floatingToastTimer?.cancel();
+    _laserAnimController.dispose();
     _scannerController.dispose();
     _priceController.dispose();
     _customNameController.dispose();
+    _quantityController.dispose();
     super.dispose();
   }
 
-  Future<void> _handleBarcodeDetected(BarcodeCapture capture) async {
-    if (_isProcessing || _matchedProduct != null) return;
-    final barcode = capture.barcodes.firstOrNull?.rawValue?.trim();
-    if (barcode == null || barcode.isEmpty) return;
+  void _showFloatingToast(String msg) {
+    _floatingToastTimer?.cancel();
+    setState(() => _floatingToastMessage = msg);
+    _floatingToastTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _floatingToastMessage = null);
+    });
+  }
 
-    setState(() => _isProcessing = true);
+  /// 🔊 معالجة اكتشاف الباركود اللحظية مع الصوت الموحد والتسعير الذكي
+  Future<void> _handleBarcodeDetected(BarcodeCapture capture) async {
+    if (_isProcessing || _isScanningPaused || _matchedProduct != null || _scannedBarcode != null) {
+      return;
+    }
+
+    final rawBarcode = capture.barcodes.firstOrNull?.rawValue?.trim();
+    if (rawBarcode == null || rawBarcode.isEmpty) return;
+
+    final cleanCode = BarcodeScannerScreen.cleanBarcode(rawBarcode);
+    if (cleanCode.isEmpty) return;
+
+    setState(() {
+      _isProcessing = true;
+      _isScanningPaused = true;
+    });
+
+    SupermarketSoundHelper.playSupermarketBeep();
     HapticFeedback.mediumImpact();
 
     final merchantId = AppStorage.userId ?? '';
-    final product = LedgerService.findProductByBarcode(barcode);
+
+    // 1. البحث الشامل في الكتالوج (الفهرس الموحد 0ms + كاش الرام + فايرستور السحابي)
+    final product = await LedgerService.findProductByBarcodeAsync(cleanCode);
 
     if (product != null) {
+      final capacity = (product.itemsPerCarton != null && product.itemsPerCarton! > 0)
+          ? product.itemsPerCarton!
+          : 1;
+      _baseWholesalePiecePrice = product.price / capacity;
+
       // فحص هل سُجل سعر حبة مسبقاً لهذا التاجر
       final storedPrice = await LedgerService.getStoredRetailPrice(merchantId, product.id);
 
       if (storedPrice != null && storedPrice > 0) {
         _isFirstTimePrice = false;
+        _storedRetailPrice = storedPrice;
         _unitPrice = storedPrice;
+        _isEditingPrice = false;
       } else {
         _isFirstTimePrice = true;
+        _storedRetailPrice = 0.0;
         _unitPrice = LedgerService.calculateDefaultPiecePrice(product);
+        _isEditingPrice = true;
       }
 
       _matchedProduct = product;
-      _scannedBarcode = barcode;
+      _isCustomProduct = false;
+      _isSavedMerchantProduct = false;
+      _scannedBarcode = cleanCode;
+      _selectedUnitLabel = 'حبة';
       _priceController.text = _unitPrice.toStringAsFixed(0);
       _quantity = 1.0;
+      _quantityController.text = '1';
+      _isEditingName = false;
     } else {
-      // باركود غير موجود في الكتالوج (صنف خارجي)
-      _matchedProduct = null;
-      _scannedBarcode = barcode;
-      _isFirstTimePrice = true;
-      _unitPrice = 0.0;
-      _priceController.text = '';
-      _customNameController.text = '';
-      _quantity = 1.0;
+      // 2. صنف غير مسجل في الكتالوج العام — فحص دفتر وأصناف التاجر المحفوظة مسبقاً
+      final customData = await LedgerService.getCustomProduct(merchantId, cleanCode);
+
+      if (customData != null) {
+        // ✅ تم التعرف المباشر على صنف سبق للتاجر تسميته وتسعيره!
+        final savedName = customData['name']?.toString() ?? '';
+        final savedPrice = (customData['price'] as num?)?.toDouble() ?? 0.0;
+
+        _matchedProduct = null;
+        _isCustomProduct = true;
+        _isSavedMerchantProduct = true;
+        _scannedBarcode = cleanCode;
+        _customNameController.text = savedName;
+        _storedRetailPrice = savedPrice;
+        _unitPrice = savedPrice;
+        _priceController.text = savedPrice.toStringAsFixed(0);
+        _isFirstTimePrice = false;
+        _isEditingPrice = false;
+        _isEditingName = false;
+        _baseWholesalePiecePrice = 0.0;
+        _selectedUnitLabel = 'حبة';
+        _quantity = 1.0;
+        _quantityController.text = '1';
+      } else {
+        // ✨ صنف جديد تماماً لم يسبق تسجيله — يتيح للتاجر كتابة الاسم وتحديد السعر
+        _matchedProduct = null;
+        _isCustomProduct = true;
+        _isSavedMerchantProduct = false;
+        _scannedBarcode = cleanCode;
+        _customNameController.clear();
+        _priceController.clear();
+        _storedRetailPrice = 0.0;
+        _unitPrice = 0.0;
+        _isFirstTimePrice = true;
+        _isEditingPrice = true;
+        _isEditingName = true;
+        _baseWholesalePiecePrice = 0.0;
+        _selectedUnitLabel = 'حبة';
+        _quantity = 1.0;
+        _quantityController.text = '1';
+      }
     }
 
     if (mounted) {
@@ -46557,14 +47142,75 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet> {
     }
   }
 
-  Future<void> _confirmAndAddItem() async {
+  /// تطبيق نسبة ربح سريعة لاقتراح السعر
+  void _applyQuickMargin(double marginPercent) {
+    if (_baseWholesalePiecePrice <= 0) return;
+    double suggested = _baseWholesalePiecePrice * (1 + marginPercent);
+    if (suggested > 100) {
+      suggested = (suggested / 50).ceil() * 50.0;
+    } else {
+      suggested = double.parse(suggested.toStringAsFixed(0));
+    }
+    setState(() {
+      _unitPrice = suggested;
+      _priceController.text = suggested.toStringAsFixed(0);
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  /// إضافة سريعة لمبلغ السعر
+  void _addQuickPrice(double delta) {
+    double current = double.tryParse(
+            ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
+        _unitPrice;
+    current += delta;
+    if (current < 0) current = 0;
+    setState(() {
+      _unitPrice = current;
+      _priceController.text = current.toStringAsFixed(0);
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  /// تغيير الوحدة (حبة / درزن / كرتون)
+  void _selectUnit(String label, double priceMultiplier) {
+    setState(() {
+      _selectedUnitLabel = label;
+      final basePrice = double.tryParse(
+              ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
+          _unitPrice;
+      if (priceMultiplier == 1.0) {
+        _unitPrice = _storedRetailPrice > 0 ? _storedRetailPrice : basePrice;
+      } else {
+        _unitPrice = basePrice * priceMultiplier;
+      }
+      _priceController.text = _unitPrice.toStringAsFixed(0);
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  /// تغيير الكمية
+  void _updateQuantity(double newQty) {
+    if (newQty < 1) return;
+    setState(() {
+      _quantity = newQty;
+      _quantityController.text = newQty.toStringAsFixed(0);
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  /// تأكيد الصنف وإضافته إما مع المتابعة السريعة أو الإنهاء
+  Future<void> _confirmAndAddItem({required bool continueScanning}) async {
     final merchantId = AppStorage.userId ?? '';
-    final parsedPrice = double.tryParse(_priceController.text.trim()) ?? _unitPrice;
+    final parsedPrice = double.tryParse(
+            ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
+        _unitPrice;
 
     if (parsedPrice <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('يرجى تحديد سعر بيع الحبة أولاً', style: TextStyle(fontFamily: 'Cairo')),
+          content: Text('يرجى إدخال سعر بيع صحيح أكبر من صفر',
+              style: TextStyle(fontFamily: 'Cairo')),
           backgroundColor: Colors.red,
         ),
       );
@@ -46575,29 +47221,41 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet> {
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('يرجى كتابة اسم الصنف', style: TextStyle(fontFamily: 'Cairo')),
+          content: Text('يرجى كتابة اسم الصنف أولاً ليتم حفظه والتعرف عليه',
+              style: TextStyle(fontFamily: 'Cairo')),
           backgroundColor: Colors.red,
         ),
       );
       return;
     }
 
-    // حفظ السعر المستقبلي إذا اختار التاجر ذلك
-    if (_saveForFuture && _matchedProduct != null && merchantId.isNotEmpty) {
-      await LedgerService.saveRetailPrice(
-        merchantId: merchantId,
-        productId: _matchedProduct!.id,
-        price: parsedPrice,
-      );
+    // حفظ السعر والصنف للاستخدام المستقبلي الدائم
+    if (_saveForFuture) {
+      if (_matchedProduct != null && merchantId.isNotEmpty) {
+        await LedgerService.saveRetailPrice(
+          merchantId: merchantId,
+          productId: _matchedProduct!.id,
+          price: parsedPrice,
+        );
+      } else if (_scannedBarcode != null) {
+        await LedgerService.saveCustomProduct(
+          merchantId: merchantId,
+          barcode: _scannedBarcode!,
+          name: name,
+          price: parsedPrice,
+        );
+      }
     }
 
+    final subtotal = parsedPrice * _quantity;
     final item = LedgerItem(
-      productId: _matchedProduct?.id ?? 'custom_${DateTime.now().millisecondsSinceEpoch}',
+      productId: _matchedProduct?.id ??
+          'custom_${_scannedBarcode ?? DateTime.now().millisecondsSinceEpoch}',
       name: name,
       quantity: _quantity,
-      unitLabel: 'حبة',
+      unitLabel: _selectedUnitLabel,
       unitPrice: parsedPrice,
-      subtotal: parsedPrice * _quantity,
+      subtotal: subtotal,
       cartonCapacity: _matchedProduct?.itemsPerCarton ?? 1,
       barcode: _scannedBarcode,
     );
@@ -46605,154 +47263,771 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet> {
     widget.onItemAdded(item);
     HapticFeedback.lightImpact();
 
-    // إعادة الضبط لمسح صنف آخر فورا
+    _sessionItemsCount += 1;
+    _sessionItemsTotal += subtotal;
+
+    if (!continueScanning) {
+      Navigator.pop(context);
+      return;
+    }
+
+    // متابعة المسح المتتابع فوراً دون إغلاق الكاميرا
+    final addedName = name;
+    final addedQty = _quantity.toStringAsFixed(0);
     setState(() {
       _matchedProduct = null;
+      _isCustomProduct = false;
+      _isSavedMerchantProduct = false;
       _scannedBarcode = null;
       _priceController.clear();
       _customNameController.clear();
       _quantity = 1.0;
+      _quantityController.text = '1';
+      _isEditingPrice = false;
+      _isEditingName = false;
+      _isScanningPaused = false;
+      _isProcessing = false;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('✅ أُضيف ($name) بسعر ${parsedPrice.toStringAsFixed(0)} للحبة',
-            style: const TextStyle(fontFamily: 'Cairo')),
-        backgroundColor: const Color(0xFF27AE60),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    _showFloatingToast('✅ أُضيف ($addedName × $addedQty) — وجّه للصنف التالي');
   }
 
-  void _resetCurrentScan() {
+  void _cancelCurrentProduct() {
     setState(() {
       _matchedProduct = null;
+      _isCustomProduct = false;
+      _isSavedMerchantProduct = false;
       _scannedBarcode = null;
       _priceController.clear();
       _customNameController.clear();
       _quantity = 1.0;
+      _quantityController.text = '1';
+      _isEditingPrice = false;
+      _isEditingName = false;
+      _isScanningPaused = false;
+      _isProcessing = false;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final isProductSelected = _matchedProduct != null || _scannedBarcode != null;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.85,
-      decoration: BoxDecoration(
-        color: context.bgCard,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          // مقبض السحب
-          Container(
-            margin: const EdgeInsets.only(top: 10, bottom: 6),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(2),
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            // 1. الكاميرا في الخلفية تظل نشطة ومستمرة
+            Positioned.fill(
+              child: MobileScanner(
+                controller: _scannerController,
+                onDetect: _handleBarcodeDetected,
+              ),
             ),
-          ),
 
-          // العنوان وزر الإغلاق
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-            child: Row(
-              children: [
-                const Icon(Icons.qr_code_scanner_rounded, color: AppColors.primary),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'مسح باركود الصنف لدين الدفتر',
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
+            // 2. إطار الاستهداف وشعاع الليزر عند عدم اختيار منتج
+            if (!isProductSelected) _buildLaserScannerOverlay(context),
+
+            // 3. مؤشر معالجة سريعة
+            if (_isProcessing && !isProductSelected)
+              Positioned.fill(
+                child: Container(
+                  color: Colors.black.withValues(alpha: 0.5),
+                  child: const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(color: Color(0xFF27AE60)),
+                        SizedBox(height: 12),
+                        Text(
+                          'جارٍ البحث والتعرف على الصنف...',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
+              ),
+
+            // 4. الشريط العلوي العائم (فلاش، كاميرا، إغلاق، عنوان)
+            Positioned(
+              top: 12,
+              left: 16,
+              right: 16,
+              child: _buildTopControlBar(context),
+            ),
+
+            // 5. رسالة النجاح الطافية عند الإضافة المتتابعة
+            if (_floatingToastMessage != null)
+              Positioned(
+                top: 76,
+                left: 20,
+                right: 20,
+                child: _buildFloatingToastBanner(),
+              ),
+
+            // 6. شريط ملخص الجلسة السفلية (عندما لا تكون بطاقة المنتج مفتوحة)
+            if (!isProductSelected)
+              Positioned(
+                bottom: 20,
+                left: 16,
+                right: 16,
+                child: _buildSessionSummaryBar(context),
+              ),
+
+            // 7. بطاقة تفاصيل المنتج والتسعير المنسدلة الاحترافية عند التقاط الباركود
+            if (isProductSelected)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _buildProductPricingBottomSheet(context),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// الشريط العلوي العائم
+  Widget _buildTopControlBar(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10)],
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close_rounded, color: Colors.white),
+            tooltip: 'إغلاق الماسح',
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.qr_code_scanner_rounded, color: Color(0xFF27AE60), size: 16),
+                    SizedBox(width: 6),
+                    Text(
+                      'ماسح باركود الدفتر الذكي',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  _matchedProduct != null
+                      ? 'تم التعرف على صنف معتمد'
+                      : (_isSavedMerchantProduct
+                          ? 'صنف محفوظ في متجرك'
+                          : 'وجّه الكاميرا نحو باركود الصنف'),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontSize: 11,
+                  ),
                 ),
               ],
             ),
           ),
-
-          const Divider(height: 1),
-
-          // محتوى الشاشة: الكاميرا أو بطاقة الصنف المفحوص
-          Expanded(
-            child: _matchedProduct != null || _scannedBarcode != null
-                ? _buildScannedProductCard(context)
-                : _buildCameraScanner(context),
+          IconButton(
+            icon: Icon(
+              _isTorchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
+              color: _isTorchOn ? Colors.amberAccent : Colors.white70,
+            ),
+            onPressed: () {
+              _scannerController.toggleTorch();
+              setState(() => _isTorchOn = !_isTorchOn);
+            },
           ),
-
-          if (bottomInset > 0) SizedBox(height: bottomInset),
+          IconButton(
+            icon: const Icon(Icons.flip_camera_ios_rounded, color: Colors.white70),
+            onPressed: () {
+              _scannerController.switchCamera();
+              setState(() => _isFrontCamera = !_isFrontCamera);
+            },
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildCameraScanner(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        MobileScanner(
-          controller: _scannerController,
-          onDetect: _handleBarcodeDetected,
-        ),
-
-        // إطار الاستهداف
-        Container(
-          width: 250,
-          height: 160,
-          decoration: BoxDecoration(
-            border: Border.all(color: AppColors.primary, width: 2.5),
-            borderRadius: BorderRadius.circular(16),
-            color: Colors.black.withValues(alpha: 0.1),
-          ),
-        ),
-
-        // زر الفلاش
-        Positioned(
-          top: 16,
-          right: 16,
-          child: CircleAvatar(
-            backgroundColor: Colors.black.withValues(alpha: 0.6),
-            child: IconButton(
-              icon: Icon(
-                _isTorchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
-                color: Colors.white,
-              ),
-              onPressed: () {
-                _scannerController.toggleTorch();
-                setState(() => _isTorchOn = !_isTorchOn);
-              },
-            ),
-          ),
-        ),
-
-        // نص إرشادي في الأسفل
-        Positioned(
-          bottom: 24,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+  /// إطار الاستهداف مع شعاع الليزر المتحرك
+  Widget _buildLaserScannerOverlay(BuildContext context) {
+    return Center(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: 275,
+            height: 195,
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFF27AE60), width: 2.5),
+              borderRadius: BorderRadius.circular(22),
+              color: Colors.black.withValues(alpha: 0.15),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF27AE60).withValues(alpha: 0.28),
+                  blurRadius: 18,
+                  spreadRadius: 2,
+                ),
+              ],
             ),
-            child: const Text(
-              'وجّه الكاميرا نحو باركود الصنف (الحبة أو الكرتون)',
-              style: TextStyle(
+          ),
+          // خط الليزر المتحرك
+          AnimatedBuilder(
+            animation: _laserAnimation,
+            builder: (context, child) {
+              return Positioned(
+                top: 25 + (145 * _laserAnimation.value),
+                child: Container(
+                  width: 255,
+                  height: 2.5,
+                  decoration: BoxDecoration(
+                    color: Colors.redAccent,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.redAccent.withValues(alpha: 0.85),
+                        blurRadius: 10,
+                        spreadRadius: 1.5,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// توست عائم يؤكد إضافة الصنف فوراً
+  Widget _buildFloatingToastBanner() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1B8E3D),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 12)],
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle_rounded, color: Colors.white, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _floatingToastMessage!,
+              style: const TextStyle(
                 fontFamily: 'Cairo',
                 color: Colors.white,
-                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// شريط ملخص الجلسة السفلية المستمر
+  Widget _buildSessionSummaryBar(BuildContext context) {
+    if (_sessionItemsCount == 0) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F172A).withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(color: Colors.white12),
+        ),
+        child: const Text(
+          '💡 امسح أي صنف بالباركود وسيتم التعرف عليه أو حفظه لدفترك فوراً',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontFamily: 'Cairo', color: Colors.white70, fontSize: 12),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF27AE60), width: 1.5),
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 14)],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF27AE60).withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.shopping_cart_rounded, color: Color(0xFF27AE60)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'الأصناف المقيدة: $_sessionItemsCount',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                Text(
+                  'المجموع: ${_sessionItemsTotal.toStringAsFixed(0)} ريال',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Color(0xFF2ECC71),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: const Text('إنهاء والعودة', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF27AE60),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// بطاقة تحديد السعر والكمية المنسدلة الاحترافية
+  Widget _buildProductPricingBottomSheet(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final currentParsedPrice = double.tryParse(
+            ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
+        _unitPrice;
+    final currentSubtotal = currentParsedPrice * _quantity;
+
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.86,
+      ),
+      padding: EdgeInsets.fromLTRB(18, 14, 18, 14 + bottomInset),
+      decoration: BoxDecoration(
+        color: context.bgCard,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        boxShadow: const [
+          BoxShadow(color: Colors.black54, blurRadius: 25, spreadRadius: 4),
+        ],
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // مقبض السحب وشارات الحالة
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.qr_code_rounded, size: 14, color: Colors.grey),
+                          const SizedBox(width: 4),
+                          Text(
+                            _scannedBarcode ?? '',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildStatusPill(),
+                  ],
+                ),
+                IconButton(
+                  onPressed: _cancelCurrentProduct,
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: 'مسح غيره',
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 12),
+
+            // معلومات المنتج (الصورة والاسم)
+            _buildProductHeaderSection(context),
+
+            const SizedBox(height: 12),
+
+            // شريط حالة السعر (معتمد / أول مرة / مسجل بمتجرك)
+            _buildPriceStatusHeader(context),
+
+            const SizedBox(height: 12),
+
+            // قسم السعر وحقل الإدخال
+            _buildPriceSection(context),
+
+            const SizedBox(height: 14),
+
+            // اختيار الوحدة (حبة / درزن / كرتون) إذا وجدت وحدات
+            if (_matchedProduct != null) _buildUnitSelector(context),
+
+            const SizedBox(height: 14),
+
+            // تحديد الكمية (+ / - وشرائح سريعة)
+            _buildQuantitySelector(context),
+
+            const SizedBox(height: 10),
+
+            // خيار حفظ السعر أو الصنف الدائم
+            CheckboxListTile(
+              value: _saveForFuture,
+              onChanged: (val) => setState(() => _saveForFuture = val ?? true),
+              title: Text(
+                _isCustomProduct
+                    ? 'حفظ هذا الصنف في متجرك ليتعرف عليه مستقبلاً ⚡'
+                    : 'حفظ هذا السعر كـ سعر افتراضي للمرات القادمة',
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              activeColor: const Color(0xFF27AE60),
+            ),
+
+            const SizedBox(height: 8),
+
+            // شريط الإجمالي لهذا الصنف
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF27AE60).withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF27AE60).withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'الإجمالي لهذا الصنف:',
+                    style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  Text(
+                    '${currentSubtotal.toStringAsFixed(0)} ريال',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.w900,
+                      fontSize: 20,
+                      color: Color(0xFF27AE60),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // أزرار الإضافة والمتابعة السريعة
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _confirmAndAddItem(continueScanning: true),
+                    icon: const Icon(Icons.add_shopping_cart_rounded, size: 20),
+                    label: const Text(
+                      'إضافة ومسح التالي',
+                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF27AE60),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      elevation: 1,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: OutlinedButton(
+                    onPressed: () => _confirmAndAddItem(continueScanning: false),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      side: const BorderSide(color: Color(0xFF27AE60), width: 1.5),
+                    ),
+                    child: const Text(
+                      'إضافة وإنهاء',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF27AE60),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// شارة حالة التعرف على الصنف
+  Widget _buildStatusPill() {
+    if (_matchedProduct != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFF27AE60).withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.verified_rounded, size: 14, color: Color(0xFF27AE60)),
+            SizedBox(width: 4),
+            Text(
+              'صنف معتمد',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                color: Color(0xFF27AE60),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (_isSavedMerchantProduct) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.blue.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.bolt_rounded, size: 14, color: Colors.blue),
+            SizedBox(width: 4),
+            Text(
+              'مسجل بمتجرك',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                color: Colors.blue,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.amber.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.stars_rounded, size: 14, color: Colors.amber),
+            SizedBox(width: 4),
+            Text(
+              'صنف جديد',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                color: Colors.amber,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  /// قسم عرض اسم المنتج وبياناته
+  Widget _buildProductHeaderSection(BuildContext context) {
+    if (_matchedProduct != null) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 64,
+              height: 64,
+              color: Colors.grey.withValues(alpha: 0.12),
+              child: _matchedProduct?.imageUrl != null &&
+                      _matchedProduct!.imageUrl!.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: _matchedProduct!.imageUrl!,
+                      fit: BoxFit.cover,
+                      placeholder: (_, __) =>
+                          const Icon(Icons.inventory_2_rounded, color: Colors.grey),
+                      errorWidget: (_, __, ___) =>
+                          const Icon(Icons.inventory_2_rounded, color: Colors.grey),
+                    )
+                  : const Icon(Icons.inventory_2_rounded, size: 34, color: AppColors.primary),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _matchedProduct!.name,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (_baseWholesalePiecePrice > 0)
+                  Text(
+                    'تكلفة الجملة للحبة: ~${_baseWholesalePiecePrice.toStringAsFixed(0)} ريال',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12,
+                      color: Colors.grey[600],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // إذا كان صنف مخصص (مسجل بمتجرك أو جديد)
+    if (_isSavedMerchantProduct && !_isEditingName) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 60,
+            height: 60,
+            decoration: BoxDecoration(
+              color: Colors.blue.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.storefront_rounded, size: 30, color: Colors.blue),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _customNameController.text,
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_note_rounded, size: 20),
+                      tooltip: 'تعديل الاسم',
+                      onPressed: () => setState(() => _isEditingName = true),
+                    ),
+                  ],
+                ),
+                const Text(
+                  'صنف محفوظ مسبقاً في دفتر متجرك',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // إدخال اسم صنف جديد أو تعديله
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 58,
+          height: 58,
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(Icons.drive_file_rename_outline_rounded, size: 30, color: Colors.amber),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: TextField(
+            controller: _customNameController,
+            autofocus: true,
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 15),
+            decoration: InputDecoration(
+              labelText: 'اسم المنتج بالكامل *',
+              labelStyle: const TextStyle(fontFamily: 'Cairo'),
+              hintText: 'مثال: بسكويت أبو ولد أحمر / صابون لوكس',
+              hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey),
+              prefixIcon: const Icon(Icons.label_outline_rounded, color: Colors.amber),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Colors.amber, width: 2),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             ),
           ),
         ),
@@ -46760,198 +48035,428 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet> {
     );
   }
 
-  Widget _buildScannedProductCard(BuildContext context) {
-    final isCatalog = _matchedProduct != null;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // شارة حالة السعر (أول مرة أو مسجل سابقاً)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _isFirstTimePrice
-                  ? const Color(0xFFF39C12).withValues(alpha: 0.12)
-                  : const Color(0xFF2ECC71).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: _isFirstTimePrice ? const Color(0xFFF39C12) : const Color(0xFF2ECC71),
-                width: 1,
+  /// شريط حالة التسعير (أول مرة أو معتمد أو مسجل)
+  Widget _buildPriceStatusHeader(BuildContext context) {
+    if (_isSavedMerchantProduct && !_isFirstTimePrice) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.blue.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.bolt_rounded, color: Colors.blue, size: 18),
+                const SizedBox(width: 6),
+                Text(
+                  'السعر المحفوظ بمتجرك: ${_storedRetailPrice.toStringAsFixed(0)} ريال',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Colors.blue,
+                  ),
+                ),
+              ],
+            ),
+            InkWell(
+              onTap: () => setState(() => _isEditingPrice = !_isEditingPrice),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Text(
+                  _isEditingPrice ? 'إلغاء التعديل' : '✏️ تغيير السعر',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: Colors.blue,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
             ),
-            child: Row(
-              children: [
-                Icon(
-                  _isFirstTimePrice ? Icons.new_releases_rounded : Icons.verified_rounded,
-                  color: _isFirstTimePrice ? const Color(0xFFE67E22) : const Color(0xFF27AE60),
+          ],
+        ),
+      );
+    }
+
+    if (_isFirstTimePrice) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.amber.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.stars_rounded, color: Colors.amber, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _isCustomProduct
+                    ? '✨ صنف غير مسجل مسبقاً — حدد سعره واسمه ليحفظ لدفترك'
+                    : '✨ أول مرة تمسح هذا الصنف — حدد سعر البيع للزبائن',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                  color: Colors.amber,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _isFirstTimePrice
-                            ? 'صنف جديد: حدد سعر بيع الحبة لأول مرة'
-                            : 'سعر الحبة المحفوظ لمتجرك جاهز',
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                          color: _isFirstTimePrice ? const Color(0xFFD35400) : const Color(0xFF1E8449),
-                        ),
-                      ),
-                      Text(
-                        _isFirstTimePrice
-                            ? 'سيتم حفظ هذا السعر تلقائياً لمرات المسح القادمة'
-                            : 'يمكنك تعديل السعر إذا أردت تحديثه',
-                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
-                      ),
-                    ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF27AE60).withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF27AE60).withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.verified_rounded, color: Color(0xFF27AE60), size: 18),
+              const SizedBox(width: 6),
+              Text(
+                'السعر المعتمد: ${_storedRetailPrice.toStringAsFixed(0)} ريال',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  color: Color(0xFF27AE60),
+                ),
+              ),
+            ],
+          ),
+          InkWell(
+            onTap: () => setState(() => _isEditingPrice = !_isEditingPrice),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Text(
+                _isEditingPrice ? 'إلغاء التعديل' : '✏️ تغيير السعر',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12,
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// قسم السعر مع حقل الإدخال والشرائح السريعة
+  Widget _buildPriceSection(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_isEditingPrice || _isFirstTimePrice) ...[
+          TextField(
+            controller: _priceController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(
+                  RegExp(r'^[\d\u0660-\u0669\u06F0-\u06F9]+\.?[\d\u0660-\u0669\u06F0-\u06F9]{0,2}')),
+            ],
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.w900,
+              fontSize: 20,
+              color: Color(0xFF27AE60),
+            ),
+            decoration: InputDecoration(
+              labelText: 'سعر بيع الحبة (ريال) *',
+              labelStyle: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+              prefixIcon: const Icon(Icons.sell_rounded, color: Color(0xFF27AE60)),
+              suffixText: 'ريال',
+              suffixStyle: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFF27AE60), width: 2),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            ),
+            onChanged: (val) {
+              final parsed = double.tryParse(ArabicNormalizer.normalizeDigits(val).trim());
+              if (parsed != null && parsed > 0) {
+                setState(() => _unitPrice = parsed);
+              }
+            },
+          ),
+          const SizedBox(height: 8),
+          // شرائح التسعير السريعة
+          if (_baseWholesalePiecePrice > 0) ...[
+            Row(
+              children: [
+                const Text(
+                  'اقتراح ربح:',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
+                ),
+                const SizedBox(width: 8),
+                _buildMarginChip('+10%', 0.10),
+                const SizedBox(width: 4),
+                _buildMarginChip('+15%', 0.15),
+                const SizedBox(width: 4),
+                _buildMarginChip('+20%', 0.20),
+                const SizedBox(width: 4),
+                _buildMarginChip('+25%', 0.25),
+              ],
+            ),
+          ] else ...[
+            Row(
+              children: [
+                const Text(
+                  'زيادة سريعة:',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
+                ),
+                const SizedBox(width: 6),
+                _buildQuickPriceAddChip('+50', 50),
+                const SizedBox(width: 4),
+                _buildQuickPriceAddChip('+100', 100),
+                const SizedBox(width: 4),
+                _buildQuickPriceAddChip('+250', 250),
+                const SizedBox(width: 4),
+                _buildQuickPriceAddChip('+500', 500),
+              ],
+            ),
+          ],
+        ] else ...[
+          // عند اعتماد السعر المحفوظ دون تعديل
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.grey.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'سعر بيع $_selectedUnitLabel:',
+                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                Text(
+                  '${_unitPrice.toStringAsFixed(0)} ريال',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.w900,
+                    fontSize: 20,
+                    color: Color(0xFF27AE60),
                   ),
                 ),
               ],
             ),
           ),
+        ],
+      ],
+    );
+  }
 
-          const SizedBox(height: 16),
+  Widget _buildMarginChip(String label, double percent) {
+    return InkWell(
+      onTap: () => _applyQuickMargin(percent),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.grey.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF27AE60),
+          ),
+        ),
+      ),
+    );
+  }
 
-          // تفاصيل الصنف
-          if (isCatalog) ...[
+  Widget _buildQuickPriceAddChip(String label, double amount) {
+    return InkWell(
+      onTap: () => _addQuickPrice(amount),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.grey.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF27AE60),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// محدد الوحدة (حبة / كرتون / درزن)
+  Widget _buildUnitSelector(BuildContext context) {
+    final units = <Widget>[];
+
+    final isPieceSelected = _selectedUnitLabel == 'حبة';
+    units.add(
+      ChoiceChip(
+        label: const Text('حبة', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+        selected: isPieceSelected,
+        selectedColor: const Color(0xFF27AE60).withValues(alpha: 0.25),
+        onSelected: (_) => _selectUnit('حبة', 1.0),
+      ),
+    );
+
+    if (_matchedProduct!.itemsPerCarton != null && _matchedProduct!.itemsPerCarton! > 1) {
+      final capacity = _matchedProduct!.itemsPerCarton!;
+      final isCartonSelected = _selectedUnitLabel == 'كرتون';
+      units.add(const SizedBox(width: 6));
+      units.add(
+        ChoiceChip(
+          label: Text('كرتون ($capacity حبة)',
+              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+          selected: isCartonSelected,
+          selectedColor: const Color(0xFF27AE60).withValues(alpha: 0.25),
+          onSelected: (_) => _selectUnit('كرتون', capacity.toDouble()),
+        ),
+      );
+    }
+
+    final isDozenSelected = _selectedUnitLabel == 'درزن';
+    units.add(const SizedBox(width: 6));
+    units.add(
+      ChoiceChip(
+        label: const Text('درزن (12)', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+        selected: isDozenSelected,
+        selectedColor: const Color(0xFF27AE60).withValues(alpha: 0.25),
+        onSelected: (_) => _selectUnit('درزن', 12.0),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'وحدة البيع:',
+          style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: units),
+        ),
+      ],
+    );
+  }
+
+  /// محدد الكمية السريعة
+  Widget _buildQuantitySelector(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
             Text(
-              _matchedProduct!.name,
-              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 17),
+              'الكمية ($_selectedUnitLabel):',
+              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'سعر الجملة للكرتون: ${_matchedProduct!.price.toStringAsFixed(0)} ريال (${_matchedProduct!.itemsPerCarton ?? 1} حبة)',
-              style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey[600]),
-            ),
-          ] else ...[
-            TextField(
-              controller: _customNameController,
-              decoration: InputDecoration(
-                labelText: 'اسم الصنف *',
-                labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                hintText: 'مثال: عصير مانجو، بسكويت...',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
+            Row(
+              children: [
+                IconButton(
+                  onPressed: _quantity > 1 ? () => _updateQuantity(_quantity - 1) : null,
+                  icon: const Icon(Icons.remove_circle_outline_rounded, size: 26),
+                  color: Colors.redAccent,
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    _quantity.toStringAsFixed(0),
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.w900,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => _updateQuantity(_quantity + 1),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 26),
+                  color: const Color(0xFF27AE60),
+                ),
+              ],
             ),
           ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            _buildQuickQtyBtn(1),
+            const SizedBox(width: 6),
+            _buildQuickQtyBtn(2),
+            const SizedBox(width: 6),
+            _buildQuickQtyBtn(3),
+            const SizedBox(width: 6),
+            _buildQuickQtyBtn(5),
+            const SizedBox(width: 6),
+            _buildQuickQtyBtn(10),
+            const SizedBox(width: 6),
+            _buildQuickQtyBtn(12),
+          ],
+        ),
+      ],
+    );
+  }
 
-          const SizedBox(height: 16),
-
-          // تحديد سعر بيع الحبة
-          TextField(
-            controller: _priceController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
-            decoration: InputDecoration(
-              labelText: 'سعر بيع الحبة بالتجزئة (ريال) *',
-              labelStyle: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
-              prefixIcon: const Icon(Icons.sell_rounded, color: AppColors.primary),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(color: AppColors.primary, width: 2),
-              ),
-            ),
+  Widget _buildQuickQtyBtn(double qty) {
+    final isCurrent = _quantity == qty;
+    return InkWell(
+      onTap: () => _updateQuantity(qty),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: isCurrent
+              ? const Color(0xFF27AE60)
+              : Colors.grey.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          qty.toStringAsFixed(0),
+          style: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: isCurrent ? Colors.white : Colors.black87,
           ),
-
-          const SizedBox(height: 16),
-
-          // اختيار الكمية (+ / -)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'الكمية (بالحبة):',
-                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
-              ),
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: _quantity > 1 ? () => setState(() => _quantity -= 1) : null,
-                    icon: const Icon(Icons.remove_circle_outline_rounded),
-                    color: Colors.red,
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _quantity.toStringAsFixed(0),
-                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => setState(() => _quantity += 1),
-                    icon: const Icon(Icons.add_circle_outline_rounded),
-                    color: const Color(0xFF27AE60),
-                  ),
-                ],
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 10),
-
-          // حفظ السعر للمستقبل
-          CheckboxListTile(
-            value: _saveForFuture,
-            onChanged: (val) => setState(() => _saveForFuture = val ?? true),
-            title: const Text(
-              'حفظ هذا السعر كـ سعر افتراضي عند مسح الباركود مستقبلاً',
-              style: TextStyle(fontFamily: 'Cairo', fontSize: 12),
-            ),
-            controlAffinity: ListTileControlAffinity.leading,
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            activeColor: AppColors.primary,
-          ),
-
-          const SizedBox(height: 16),
-
-          // أزرار الحفظ أو إعادة المسح
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _resetCurrentScan,
-                  icon: const Icon(Icons.qr_code_scanner_rounded),
-                  label: const Text('مسح غيره', style: TextStyle(fontFamily: 'Cairo')),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: ElevatedButton.icon(
-                  onPressed: _confirmAndAddItem,
-                  icon: const Icon(Icons.add_shopping_cart_rounded),
-                  label: const Text(
-                    'إضافة إلى الدين',
-                    style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF27AE60),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    elevation: 0,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -46965,6 +48470,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet> {
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/constants/app_adaptive_colors.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import '../models/ledger_customer.dart';
 import '../services/ledger_service.dart';
 
@@ -47017,7 +48523,7 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
   }
 
   Future<void> _submitPayment() async {
-    final text = _amountController.text.trim();
+    final text = ArabicNormalizer.normalizeDigits(_amountController.text).trim();
     final amount = double.tryParse(text);
 
     if (amount == null || amount <= 0) {
@@ -47204,7 +48710,10 @@ class _CashPaymentDialogState extends State<CashPaymentDialog> {
               TextField(
                 controller: _amountController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                      RegExp(r'^[\d\u0660-\u0669\u06F0-\u06F9]+\.?[\d\u0660-\u0669\u06F0-\u06F9]{0,2}')),
+                ],
                 autofocus: true,
                 decoration: InputDecoration(
                   labelText: 'المبلغ المدفوع (ريال) *',
@@ -49813,11 +51322,17 @@ class OrderStatusScreen extends StatefulWidget {
 
 class _OrderStatusScreenState extends State<OrderStatusScreen> {
   late final Stream<OrderModel?> _orderStream;
+  late final Stream<List<Map<String, dynamic>>> _returnsStream;
 
   @override
   void initState() {
     super.initState();
     _orderStream = OrdersService.watchOrder(widget.order.id);
+    _returnsStream = FirebaseFirestore.instance
+        .collection('order_returns')
+        .where('order_id', isEqualTo: widget.order.id)
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => d.data()).toList());
   }
 
   @override
@@ -49827,25 +51342,31 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
       initialData: widget.order,
       builder: (context, snapshot) {
         final current = snapshot.data ?? widget.order;
-        return Scaffold(
-          backgroundColor: context.bgPage,
-          body: SafeArea(
-            child: Column(
-              children: [
-                _Header(order: current),
-                Expanded(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                    child: Column(
-                      children: [
-                        _StatusHero(order: current),
-                        const SizedBox(height: 16),
-                        _StepTracker(status: current.status),
-                        const SizedBox(height: 16),
-                        _InfoGrid(order: current),
-                        const SizedBox(height: 16),
-                        _OrderSummaryCard(order: current),
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          stream: _returnsStream,
+          initialData: const [],
+          builder: (context, returnsSnap) {
+            final returns = returnsSnap.data ?? const [];
+            return Scaffold(
+              backgroundColor: context.bgPage,
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    _Header(order: current),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                        child: Column(
+                          children: [
+                            _StatusHero(order: current, returns: returns),
+                            const SizedBox(height: 16),
+                            _StepTracker(status: current.status),
+                            const SizedBox(height: 16),
+                            _InfoGrid(order: current),
+                            const SizedBox(height: 16),
+                            _OrderSummaryCard(
+                                order: current, returns: returns),
                         const SizedBox(height: 14),
                         SizedBox(
                           width: double.infinity,
@@ -49896,6 +51417,8 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
               ],
             ),
           ),
+        );
+          },
         );
       },
     );
@@ -50019,7 +51542,8 @@ class _BackBtn extends StatelessWidget {
 // ══════════════════════════════════════════════════════
 class _StatusHero extends StatelessWidget {
   final OrderModel order;
-  const _StatusHero({required this.order});
+  final List<Map<String, dynamic>> returns;
+  const _StatusHero({required this.order, this.returns = const []});
 
   static _StatusVisual _visual(OrderStatus s) => switch (s) {
         OrderStatus.pending =>
@@ -50097,19 +51621,14 @@ class _StatusHero extends StatelessWidget {
             const SizedBox(height: 20),
             // ✅ فحص ذكي: إذا كان الطلب مرتجعاً وقيمته 0، يتم إظهار مبلغ المرتجع المسترد فوراً حتى للطلبات القديمة
             if (isReturn && order.total == 0)
-              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: FirebaseFirestore.instance
-                    .collection('order_returns')
-                    .where('order_id', isEqualTo: order.id)
-                    .snapshots(),
-                builder: (context, snap) {
+              Builder(
+                builder: (context) {
                   double displayAmount = order.returnedAmount;
-                  if (displayAmount == 0 && snap.hasData) {
-                    for (final doc in snap.data!.docs) {
-                      if (doc.data()['status'] != 'rejected') {
+                  if (displayAmount == 0 && returns.isNotEmpty) {
+                    for (final doc in returns) {
+                      if (doc['status'] != 'rejected') {
                         displayAmount +=
-                            (doc.data()['refund_amount'] as num?)?.toDouble() ??
-                                0.0;
+                            (doc['refund_amount'] as num?)?.toDouble() ?? 0.0;
                       }
                     }
                   }
@@ -50617,7 +52136,8 @@ class _InfoTile extends StatelessWidget {
 // ══════════════════════════════════════════════════════
 class _OrderSummaryCard extends StatelessWidget {
   final OrderModel order;
-  const _OrderSummaryCard({required this.order});
+  final List<Map<String, dynamic>> returns;
+  const _OrderSummaryCard({required this.order, this.returns = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -50698,21 +52218,16 @@ class _OrderSummaryCard extends StatelessWidget {
           const SizedBox(height: 8),
           if (order.status == OrderStatus.returned ||
               order.status == OrderStatus.returnRequested) ...[
-            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance
-                  .collection('order_returns')
-                  .where('order_id', isEqualTo: order.id)
-                  .snapshots(),
-              builder: (context, snap) {
+            Builder(
+              builder: (context) {
                 double displayAmount = order.returnedAmount;
-                if (snap.hasData) {
+                if (returns.isNotEmpty) {
                   double pendingSum = 0.0;
                   double acceptedSum = 0.0;
-                  for (final doc in snap.data!.docs) {
-                    final st = doc.data()['status'];
+                  for (final doc in returns) {
+                    final st = doc['status'];
                     final amt =
-                        (doc.data()['refund_amount'] as num?)?.toDouble() ??
-                            0.0;
+                        (doc['refund_amount'] as num?)?.toDouble() ?? 0.0;
                     if (st == 'pending') pendingSum += amt;
                     if (st == 'accepted') acceptedSum += amt;
                   }
@@ -53029,7 +54544,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
         unitLabel: _currentUnitLabel,
         productName:
             (_activeVariant != null && _activeVariant!.id != 'base_default')
-                ? _activeVariant!.label
+                ? '${widget.product.name} - ${_activeVariant!.label}'
                 : widget.product.name,
       ),
     );
@@ -53087,7 +54602,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
               onTap: _openSheet,
               child: Text(
                 (v != null && v.id != 'base_default')
-                    ? v.label
+                    ? '${widget.product.name} - ${v.label}'
                     : widget.product.name,
                 style: TextStyle(
                   fontFamily: 'Cairo',
@@ -54065,7 +55580,7 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
         currentExpiry.isBefore(DateTime.now().add(const Duration(days: 30)));
     final isCustomVariant = v != null && v.id != 'base_default';
     final titleText = isCustomVariant
-        ? '${v.label} - $pageUnitLabel'
+        ? '${product.name} - ${v.label} - $pageUnitLabel'
         : '${product.name} - $pageUnitLabel';
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
@@ -54709,6 +56224,7 @@ class SearchService {
             prefix: pfx,
             tokens: tokens,
             resultLimit: 30,
+            allowServerFallback: pfx == prefixesToQuery.first,
           );
           for (final product in matchedList) {
             combinedDocs[product['id'].toString()] = product;
@@ -54731,6 +56247,7 @@ class SearchService {
             prefix: pfx,
             tokens: tokens,
             resultLimit: 15,
+            allowServerFallback: pfx == prefixesToQuery.first,
           );
           for (final item in items) {
             combined[item['id'].toString()] = item;
@@ -54748,6 +56265,7 @@ class SearchService {
             prefix: pfx,
             tokens: tokens,
             resultLimit: 10,
+            allowServerFallback: pfx == prefixesToQuery.first,
           );
           for (final item in items) {
             combined[item['id'].toString()] = item;
@@ -54773,6 +56291,7 @@ class SearchService {
     required String prefix,
     required List<String> tokens,
     required int resultLimit,
+    bool allowServerFallback = true,
   }) async {
     const pageSize = 60;
     final collection = _db.collection(collectionName);
@@ -54826,7 +56345,7 @@ class SearchService {
         }
       }
 
-      if (matches.length < resultLimit) {
+      if (allowServerFallback && matches.length < resultLimit) {
         final fallbackLimit = collectionName == 'products' ? 300 : 150;
         final fallbackSnap = await collection
             .where('is_deleted', isEqualTo: false)
@@ -56531,9 +58050,19 @@ class SessionChecker {
         };
       }
     } catch (_) {
-      // التعامل الآمن مع انقطاع الشبكة دون تصعيد الصلاحيات
+      // [FIX D-02] عند انقطاع الشبكة: نتحقق من الحظر محلياً أولاً
+      // إذا كان المستخدم محظوراً في الكاش المحلي نرفضه فوراً حتى بدون شبكة
+      if (AppStorage.isBanned) {
+        return SessionResult.unauthenticated;
+      }
+      // [FIX D-03] استدعاء RealtimeHub مرة واحدة فقط هنا (في حالة الخطأ)
+      // لأن الكتلة if(doc.exists) ستُرجع النتيجة مباشرة قبل الوصول هنا
+      unawaited(RealtimeHub()
+          .startForUser(userId, role: AppStorage.normalizedUserRole));
       return localSessionResult();
     }
+    // [FIX D-03] هذا السطر يُنفَّذ فقط إذا لم يُعد doc موجوداً ولم يحدث exception
+    // وهي حالة نادرة — نبدأ RealtimeHub مرة واحدة فقط
     unawaited(RealtimeHub()
         .startForUser(userId, role: AppStorage.normalizedUserRole));
     return localSessionResult();
