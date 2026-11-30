@@ -134,6 +134,7 @@ class RealtimeHub {
   bool _lastKnownNetworkState = true;
 
   static const int _productsPageSize = 100;
+  static const int maxCatalogRealtimeLimit = 2500;
 
   StreamSubscription? _profileSub;
   StreamSubscription? _notificationsSub;
@@ -665,8 +666,9 @@ class RealtimeHub {
     bool isInitialSnapshot = true;
     _productsSub = _db
         .collection('products')
+        .where('is_deleted', isEqualTo: false)
         .orderBy('updated_at', descending: true)
-        .limit(100)
+        .limit(maxCatalogRealtimeLimit)
         .snapshots(includeMetadataChanges: false)
         .listen(
       (snap) {

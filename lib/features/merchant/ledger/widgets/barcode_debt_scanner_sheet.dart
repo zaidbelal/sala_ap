@@ -13,7 +13,7 @@ import '../models/ledger_item.dart';
 import '../services/ledger_service.dart';
 
 /// ═══════════════════════════════════════════════════════════════════
-/// ماسح باركود الدفتر الذكي — تجربة POS سوبرماركت موحدة وسريعة للغاية
+/// ماسح باركود الدفتر الذكي — تجربة POS سوبرماركت احترافية متكاملة
 /// ═══════════════════════════════════════════════════════════════════
 class BarcodeDebtScannerSheet extends StatefulWidget {
   final Function(LedgerItem item) onItemAdded;
@@ -70,6 +70,8 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
 
   // حالة المنتج المفحوص حالياً
   ProductModel? _matchedProduct;
+  bool _isCustomProduct = false;
+  bool _isSavedMerchantProduct = false;
   String? _scannedBarcode;
   bool _isFirstTimePrice = true;
   double _storedRetailPrice = 0.0;
@@ -77,6 +79,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
   double _quantity = 1.0;
   bool _saveForFuture = true;
   bool _isEditingPrice = false;
+  bool _isEditingName = false;
   String _selectedUnitLabel = 'حبة';
   double _baseWholesalePiecePrice = 0.0;
 
@@ -105,7 +108,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       CurvedAnimation(parent: _laserAnimController, curve: Curves.easeInOut),
     );
 
-    // ضمان تهيئة فهرس الباركود في الذاكرة للبحث الفوري 0ms
     BarcodeIndexManager.instance.ensureInitialized();
   }
 
@@ -145,23 +147,15 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       _isScanningPaused = true;
     });
 
-    // 🔊 تشغيل الصوت التجاري الموحد فوراً (0ms) + اهتزاز اليد
     SupermarketSoundHelper.playSupermarketBeep();
     HapticFeedback.mediumImpact();
 
     final merchantId = AppStorage.userId ?? '';
 
-    // 1. البحث الفوري في الفهرس السريع ثم الكتالوج
-    ProductModel? product;
-    final indexHit = BarcodeIndexManager.instance.find(cleanCode);
-    if (indexHit != null) {
-      product = ProductModel.fromMap(indexHit);
-    } else {
-      product = LedgerService.findProductByBarcode(cleanCode);
-    }
+    // 1. البحث الشامل في الكتالوج (الفهرس الموحد 0ms + كاش الرام + فايرستور السحابي)
+    final product = await LedgerService.findProductByBarcodeAsync(cleanCode);
 
     if (product != null) {
-      // حساب تكلفة الجملة للحبة كمرجع أساسي للتاجر
       final capacity = (product.itemsPerCarton != null && product.itemsPerCarton! > 0)
           ? product.itemsPerCarton!
           : 1;
@@ -179,42 +173,60 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
         _isFirstTimePrice = true;
         _storedRetailPrice = 0.0;
         _unitPrice = LedgerService.calculateDefaultPiecePrice(product);
-        _isEditingPrice = true; // إتاحة التحديد فوراً عند أول مسح
+        _isEditingPrice = true;
       }
 
       _matchedProduct = product;
+      _isCustomProduct = false;
+      _isSavedMerchantProduct = false;
       _scannedBarcode = cleanCode;
       _selectedUnitLabel = 'حبة';
       _priceController.text = _unitPrice.toStringAsFixed(0);
       _quantity = 1.0;
       _quantityController.text = '1';
+      _isEditingName = false;
     } else {
-      // صنف خارجي (غير مسجل في الكتالوج) — استرجاع اسمه وسعره إذا تم حفظه محلياً مسبقاً
-      final savedName = AppStorage.getString('ext_name_$cleanCode');
-      final savedPrice = AppStorage.getDouble('ext_price_$cleanCode');
+      // 2. صنف غير مسجل في الكتالوج العام — فحص دفتر وأصناف التاجر المحفوظة مسبقاً
+      final customData = await LedgerService.getCustomProduct(merchantId, cleanCode);
 
-      if (savedName != null && savedName.isNotEmpty && savedPrice != null && savedPrice > 0) {
-        _isFirstTimePrice = false;
+      if (customData != null) {
+        // ✅ تم التعرف المباشر على صنف سبق للتاجر تسميته وتسعيره!
+        final savedName = customData['name']?.toString() ?? '';
+        final savedPrice = (customData['price'] as num?)?.toDouble() ?? 0.0;
+
+        _matchedProduct = null;
+        _isCustomProduct = true;
+        _isSavedMerchantProduct = true;
+        _scannedBarcode = cleanCode;
+        _customNameController.text = savedName;
         _storedRetailPrice = savedPrice;
         _unitPrice = savedPrice;
-        _isEditingPrice = false;
-        _customNameController.text = savedName;
         _priceController.text = savedPrice.toStringAsFixed(0);
+        _isFirstTimePrice = false;
+        _isEditingPrice = false;
+        _isEditingName = false;
+        _baseWholesalePiecePrice = 0.0;
+        _selectedUnitLabel = 'حبة';
+        _quantity = 1.0;
+        _quantityController.text = '1';
       } else {
-        _isFirstTimePrice = true;
-        _storedRetailPrice = 0.0;
-        _unitPrice = 0.0;
-        _isEditingPrice = true;
+        // ✨ صنف جديد تماماً لم يسبق تسجيله — يتيح للتاجر كتابة الاسم وتحديد السعر
+        _matchedProduct = null;
+        _isCustomProduct = true;
+        _isSavedMerchantProduct = false;
+        _scannedBarcode = cleanCode;
         _customNameController.clear();
         _priceController.clear();
+        _storedRetailPrice = 0.0;
+        _unitPrice = 0.0;
+        _isFirstTimePrice = true;
+        _isEditingPrice = true;
+        _isEditingName = true;
+        _baseWholesalePiecePrice = 0.0;
+        _selectedUnitLabel = 'حبة';
+        _quantity = 1.0;
+        _quantityController.text = '1';
       }
-
-      _matchedProduct = null;
-      _scannedBarcode = cleanCode;
-      _baseWholesalePiecePrice = 0.0;
-      _selectedUnitLabel = 'حبة';
-      _quantity = 1.0;
-      _quantityController.text = '1';
     }
 
     if (mounted) {
@@ -226,7 +238,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
   void _applyQuickMargin(double marginPercent) {
     if (_baseWholesalePiecePrice <= 0) return;
     double suggested = _baseWholesalePiecePrice * (1 + marginPercent);
-    // تقريب لأقرب 50 أو 100 ريال لتسهيل التعامل بالعملة
     if (suggested > 100) {
       suggested = (suggested / 50).ceil() * 50.0;
     } else {
@@ -239,7 +250,21 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     HapticFeedback.selectionClick();
   }
 
-  /// تغيير الوحدة (حبة / درزن / كرتون) وحساب السعر آلياً
+  /// إضافة سريعة لمبلغ السعر
+  void _addQuickPrice(double delta) {
+    double current = double.tryParse(
+            ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
+        _unitPrice;
+    current += delta;
+    if (current < 0) current = 0;
+    setState(() {
+      _unitPrice = current;
+      _priceController.text = current.toStringAsFixed(0);
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  /// تغيير الوحدة (حبة / درزن / كرتون)
   void _selectUnit(String label, double priceMultiplier) {
     setState(() {
       _selectedUnitLabel = label;
@@ -288,7 +313,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('يرجى كتابة اسم الصنف أولاً',
+          content: Text('يرجى كتابة اسم الصنف أولاً ليتم حفظه والتعرف عليه',
               style: TextStyle(fontFamily: 'Cairo')),
           backgroundColor: Colors.red,
         ),
@@ -296,7 +321,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       return;
     }
 
-    // حفظ السعر للاستخدام المستقبلي
+    // حفظ السعر والصنف للاستخدام المستقبلي الدائم
     if (_saveForFuture) {
       if (_matchedProduct != null && merchantId.isNotEmpty) {
         await LedgerService.saveRetailPrice(
@@ -305,8 +330,12 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
           price: parsedPrice,
         );
       } else if (_scannedBarcode != null) {
-        await AppStorage.setString('ext_name_$_scannedBarcode', name);
-        await AppStorage.setDouble('ext_price_$_scannedBarcode', parsedPrice);
+        await LedgerService.saveCustomProduct(
+          merchantId: merchantId,
+          barcode: _scannedBarcode!,
+          name: name,
+          price: parsedPrice,
+        );
       }
     }
 
@@ -339,28 +368,34 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     final addedQty = _quantity.toStringAsFixed(0);
     setState(() {
       _matchedProduct = null;
+      _isCustomProduct = false;
+      _isSavedMerchantProduct = false;
       _scannedBarcode = null;
       _priceController.clear();
       _customNameController.clear();
       _quantity = 1.0;
       _quantityController.text = '1';
       _isEditingPrice = false;
+      _isEditingName = false;
       _isScanningPaused = false;
       _isProcessing = false;
     });
 
-    _showFloatingToast('✅ تم إضافة ($addedName × $addedQty) — وجّه للصنف التالي');
+    _showFloatingToast('✅ أُضيف ($addedName × $addedQty) — وجّه للصنف التالي');
   }
 
   void _cancelCurrentProduct() {
     setState(() {
       _matchedProduct = null;
+      _isCustomProduct = false;
+      _isSavedMerchantProduct = false;
       _scannedBarcode = null;
       _priceController.clear();
       _customNameController.clear();
       _quantity = 1.0;
       _quantityController.text = '1';
       _isEditingPrice = false;
+      _isEditingName = false;
       _isScanningPaused = false;
       _isProcessing = false;
     });
@@ -386,7 +421,32 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             // 2. إطار الاستهداف وشعاع الليزر عند عدم اختيار منتج
             if (!isProductSelected) _buildLaserScannerOverlay(context),
 
-            // 3. الشريط العلوي العائم (فلاش، كاميرا، إغلاق، عنوان)
+            // 3. مؤشر معالجة سريعة
+            if (_isProcessing && !isProductSelected)
+              Positioned.fill(
+                child: Container(
+                  color: Colors.black.withValues(alpha: 0.5),
+                  child: const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(color: Color(0xFF27AE60)),
+                        SizedBox(height: 12),
+                        Text(
+                          'جارٍ البحث والتعرف على الصنف...',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+            // 4. الشريط العلوي العائم (فلاش، كاميرا، إغلاق، عنوان)
             Positioned(
               top: 12,
               left: 16,
@@ -394,7 +454,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               child: _buildTopControlBar(context),
             ),
 
-            // 4. رسالة النجاح الطافية عند الإضافة المتتابعة
+            // 5. رسالة النجاح الطافية عند الإضافة المتتابعة
             if (_floatingToastMessage != null)
               Positioned(
                 top: 76,
@@ -403,7 +463,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                 child: _buildFloatingToastBanner(),
               ),
 
-            // 5. شريط ملخص الجلسة السفلية (عندما لا تكون بطاقة المنتج مفتوحة)
+            // 6. شريط ملخص الجلسة السفلية (عندما لا تكون بطاقة المنتج مفتوحة)
             if (!isProductSelected)
               Positioned(
                 bottom: 20,
@@ -412,7 +472,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                 child: _buildSessionSummaryBar(context),
               ),
 
-            // 6. بطاقة تفاصيل المنتج والتسعير المنسدلة عند التقاط الباركود
+            // 7. بطاقة تفاصيل المنتج والتسعير المنسدلة الاحترافية عند التقاط الباركود
             if (isProductSelected)
               Positioned(
                 left: 0,
@@ -431,13 +491,13 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.65),
+        color: const Color(0xFF0F172A).withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10)],
       ),
       child: Row(
         children: [
-          // زر الإغلاق والعودة
           IconButton(
             onPressed: () => Navigator.pop(context),
             icon: const Icon(Icons.close_rounded, color: Colors.white),
@@ -449,29 +509,36 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'ماسح باركود الدفتر الذكي',
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    fontSize: 15,
-                  ),
+                const Row(
+                  children: [
+                    Icon(Icons.qr_code_scanner_rounded, color: Color(0xFF27AE60), size: 16),
+                    SizedBox(width: 6),
+                    Text(
+                      'ماسح باركود الدفتر الذكي',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
                 ),
                 Text(
                   _matchedProduct != null
-                      ? 'تم التعرف على الصنف بنجاح'
-                      : 'وجّه الكاميرا نحو باركود الصنف',
+                      ? 'تم التعرف على صنف معتمد'
+                      : (_isSavedMerchantProduct
+                          ? 'صنف محفوظ في متجرك'
+                          : 'وجّه الكاميرا نحو باركود الصنف'),
                   style: TextStyle(
                     fontFamily: 'Cairo',
-                    color: Colors.white.withValues(alpha: 0.8),
+                    color: Colors.white.withValues(alpha: 0.75),
                     fontSize: 11,
                   ),
                 ),
               ],
             ),
           ),
-          // زر الفلاش
           IconButton(
             icon: Icon(
               _isTorchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
@@ -482,7 +549,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               setState(() => _isTorchOn = !_isTorchOn);
             },
           ),
-          // زر تبديل الكاميرا
           IconButton(
             icon: const Icon(Icons.flip_camera_ios_rounded, color: Colors.white70),
             onPressed: () {
@@ -502,16 +568,16 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
         alignment: Alignment.center,
         children: [
           Container(
-            width: 270,
-            height: 190,
+            width: 275,
+            height: 195,
             decoration: BoxDecoration(
               border: Border.all(color: const Color(0xFF27AE60), width: 2.5),
-              borderRadius: BorderRadius.circular(20),
-              color: Colors.black.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(22),
+              color: Colors.black.withValues(alpha: 0.15),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF27AE60).withValues(alpha: 0.25),
-                  blurRadius: 15,
+                  color: const Color(0xFF27AE60).withValues(alpha: 0.28),
+                  blurRadius: 18,
                   spreadRadius: 2,
                 ),
               ],
@@ -522,17 +588,17 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             animation: _laserAnimation,
             builder: (context, child) {
               return Positioned(
-                top: 30 + (130 * _laserAnimation.value),
+                top: 25 + (145 * _laserAnimation.value),
                 child: Container(
-                  width: 250,
+                  width: 255,
                   height: 2.5,
                   decoration: BoxDecoration(
                     color: Colors.redAccent,
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.redAccent.withValues(alpha: 0.8),
-                        blurRadius: 8,
-                        spreadRadius: 1,
+                        color: Colors.redAccent.withValues(alpha: 0.85),
+                        blurRadius: 10,
+                        spreadRadius: 1.5,
                       ),
                     ],
                   ),
@@ -552,7 +618,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       decoration: BoxDecoration(
         color: const Color(0xFF1B8E3D),
         borderRadius: BorderRadius.circular(14),
-        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 10)],
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 12)],
       ),
       child: Row(
         children: [
@@ -580,12 +646,12 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.75),
+          color: const Color(0xFF0F172A).withValues(alpha: 0.85),
           borderRadius: BorderRadius.circular(30),
           border: Border.all(color: Colors.white12),
         ),
         child: const Text(
-          '💡 يمكنك مسح الأصناف متتالياً وسيتم حفظ الأسعار لدفترك تلقائياً',
+          '💡 امسح أي صنف بالباركود وسيتم التعرف عليه أو حفظه لدفترك فوراً',
           textAlign: TextAlign.center,
           style: TextStyle(fontFamily: 'Cairo', color: Colors.white70, fontSize: 12),
         ),
@@ -595,10 +661,10 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B).withValues(alpha: 0.95),
+        color: const Color(0xFF0F172A).withValues(alpha: 0.95),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFF27AE60), width: 1.5),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 12)],
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 14)],
       ),
       child: Row(
         children: [
@@ -617,7 +683,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'الأصناف المضافة: $_sessionItemsCount',
+                  'الأصناف المقيدة: $_sessionItemsCount',
                   style: const TextStyle(
                     fontFamily: 'Cairo',
                     color: Colors.white,
@@ -629,9 +695,9 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                   'المجموع: ${_sessionItemsTotal.toStringAsFixed(0)} ريال',
                   style: const TextStyle(
                     fontFamily: 'Cairo',
-                    color: Color(0xFF27AE60),
+                    color: Color(0xFF2ECC71),
                     fontWeight: FontWeight.w800,
-                    fontSize: 14,
+                    fontSize: 15,
                   ),
                 ),
               ],
@@ -656,7 +722,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
   /// بطاقة تحديد السعر والكمية المنسدلة الاحترافية
   Widget _buildProductPricingBottomSheet(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final isCustom = _matchedProduct == null;
     final currentParsedPrice = double.tryParse(
             ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
         _unitPrice;
@@ -664,14 +729,14 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.82,
+        maxHeight: MediaQuery.of(context).size.height * 0.86,
       ),
       padding: EdgeInsets.fromLTRB(18, 14, 18, 14 + bottomInset),
       decoration: BoxDecoration(
         color: context.bgCard,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
         boxShadow: const [
-          BoxShadow(color: Colors.black54, blurRadius: 20, spreadRadius: 4),
+          BoxShadow(color: Colors.black54, blurRadius: 25, spreadRadius: 4),
         ],
       ),
       child: SingleChildScrollView(
@@ -679,28 +744,36 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // مقبض السحب ومفتاح الإغلاق
+            // مقبض السحب وشارات الحالة
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                       decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.12),
+                        color: Colors.grey.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
                       ),
-                      child: Text(
-                        'باركود: ${_scannedBarcode ?? ""}',
-                        style: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 12,
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.qr_code_rounded, size: 14, color: Colors.grey),
+                          const SizedBox(width: 4),
+                          Text(
+                            _scannedBarcode ?? '',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    _buildStatusPill(),
                   ],
                 ),
                 IconButton(
@@ -711,80 +784,19 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               ],
             ),
 
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
 
             // معلومات المنتج (الصورة والاسم)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // صورة الصنف
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    color: Colors.grey.withValues(alpha: 0.1),
-                    child: _matchedProduct?.imageUrl != null &&
-                            _matchedProduct!.imageUrl!.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: _matchedProduct!.imageUrl!,
-                            fit: BoxFit.cover,
-                            placeholder: (_, __) =>
-                                const Icon(Icons.inventory_2_rounded, color: Colors.grey),
-                            errorWidget: (_, __, ___) =>
-                                const Icon(Icons.inventory_2_rounded, color: Colors.grey),
-                          )
-                        : const Icon(Icons.inventory_2_rounded, size: 32, color: AppColors.primary),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: isCustom
-                      ? TextField(
-                          controller: _customNameController,
-                          autofocus: true,
-                          decoration: InputDecoration(
-                            labelText: 'اسم الصنف الجديد *',
-                            labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                            hintText: 'مثال: صابون لوكس 120جم',
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          ),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _matchedProduct!.name,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                            ),
-                            if (_baseWholesalePiecePrice > 0)
-                              Text(
-                                'تكلفة الجملة للحبة: ~${_baseWholesalePiecePrice.toStringAsFixed(0)} ريال',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 12,
-                                  color: Colors.grey[600],
-                                ),
-                              ),
-                          ],
-                        ),
-                ),
-              ],
-            ),
+            _buildProductHeaderSection(context),
 
             const SizedBox(height: 12),
 
-            // 🏷️ شريط حالة السعر (أول مرة مقابل السعر المعتمد المحفوظ)
+            // شريط حالة السعر (معتمد / أول مرة / مسجل بمتجرك)
             _buildPriceStatusHeader(context),
 
             const SizedBox(height: 12),
 
-            // حقل السعر وأزرار الاقتراح السريع
+            // قسم السعر وحقل الإدخال
             _buildPriceSection(context),
 
             const SizedBox(height: 14),
@@ -797,15 +809,17 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             // تحديد الكمية (+ / - وشرائح سريعة)
             _buildQuantitySelector(context),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
 
-            // خيار حفظ السعر الدائم
+            // خيار حفظ السعر أو الصنف الدائم
             CheckboxListTile(
               value: _saveForFuture,
               onChanged: (val) => setState(() => _saveForFuture = val ?? true),
-              title: const Text(
-                'حفظ هذا السعر كـ سعر افتراضي للمرات القادمة',
-                style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w600),
+              title: Text(
+                _isCustomProduct
+                    ? 'حفظ هذا الصنف في متجرك ليتعرف عليه مستقبلاً ⚡'
+                    : 'حفظ هذا السعر كـ سعر افتراضي للمرات القادمة',
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w600),
               ),
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,
@@ -815,12 +829,13 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
 
             const SizedBox(height: 8),
 
-            // شريط الإجمالي الكبير والأزرار
+            // شريط الإجمالي لهذا الصنف
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.grey.withValues(alpha: 0.08),
+                color: const Color(0xFF27AE60).withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF27AE60).withValues(alpha: 0.3)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -834,7 +849,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                     style: const TextStyle(
                       fontFamily: 'Cairo',
                       fontWeight: FontWeight.w900,
-                      fontSize: 18,
+                      fontSize: 20,
                       color: Color(0xFF27AE60),
                     ),
                   ),
@@ -847,7 +862,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             // أزرار الإضافة والمتابعة السريعة
             Row(
               children: [
-                // زر متابعة المسح الفوري (Scan Next)
                 Expanded(
                   flex: 3,
                   child: ElevatedButton.icon(
@@ -867,7 +881,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                   ),
                 ),
                 const SizedBox(width: 8),
-                // زر إضافة وإنهاء
                 Expanded(
                   flex: 2,
                   child: OutlinedButton(
@@ -895,8 +908,273 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     );
   }
 
-  /// شريط حالة التسعير (أول مرة أو معتمد)
+  /// شارة حالة التعرف على الصنف
+  Widget _buildStatusPill() {
+    if (_matchedProduct != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFF27AE60).withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.verified_rounded, size: 14, color: Color(0xFF27AE60)),
+            SizedBox(width: 4),
+            Text(
+              'صنف معتمد',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                color: Color(0xFF27AE60),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (_isSavedMerchantProduct) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.blue.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.bolt_rounded, size: 14, color: Colors.blue),
+            SizedBox(width: 4),
+            Text(
+              'مسجل بمتجرك',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                color: Colors.blue,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.amber.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.stars_rounded, size: 14, color: Colors.amber),
+            SizedBox(width: 4),
+            Text(
+              'صنف جديد',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                color: Colors.amber,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  /// قسم عرض اسم المنتج وبياناته
+  Widget _buildProductHeaderSection(BuildContext context) {
+    if (_matchedProduct != null) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 64,
+              height: 64,
+              color: Colors.grey.withValues(alpha: 0.12),
+              child: _matchedProduct?.imageUrl != null &&
+                      _matchedProduct!.imageUrl!.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: _matchedProduct!.imageUrl!,
+                      fit: BoxFit.cover,
+                      placeholder: (_, __) =>
+                          const Icon(Icons.inventory_2_rounded, color: Colors.grey),
+                      errorWidget: (_, __, ___) =>
+                          const Icon(Icons.inventory_2_rounded, color: Colors.grey),
+                    )
+                  : const Icon(Icons.inventory_2_rounded, size: 34, color: AppColors.primary),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _matchedProduct!.name,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (_baseWholesalePiecePrice > 0)
+                  Text(
+                    'تكلفة الجملة للحبة: ~${_baseWholesalePiecePrice.toStringAsFixed(0)} ريال',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12,
+                      color: Colors.grey[600],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // إذا كان صنف مخصص (مسجل بمتجرك أو جديد)
+    if (_isSavedMerchantProduct && !_isEditingName) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 60,
+            height: 60,
+            decoration: BoxDecoration(
+              color: Colors.blue.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.storefront_rounded, size: 30, color: Colors.blue),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _customNameController.text,
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_note_rounded, size: 20),
+                      tooltip: 'تعديل الاسم',
+                      onPressed: () => setState(() => _isEditingName = true),
+                    ),
+                  ],
+                ),
+                const Text(
+                  'صنف محفوظ مسبقاً في دفتر متجرك',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // إدخال اسم صنف جديد أو تعديله
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 58,
+          height: 58,
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(Icons.drive_file_rename_outline_rounded, size: 30, color: Colors.amber),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: TextField(
+            controller: _customNameController,
+            autofocus: true,
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 15),
+            decoration: InputDecoration(
+              labelText: 'اسم المنتج بالكامل *',
+              labelStyle: const TextStyle(fontFamily: 'Cairo'),
+              hintText: 'مثال: بسكويت أبو ولد أحمر / صابون لوكس',
+              hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey),
+              prefixIcon: const Icon(Icons.label_outline_rounded, color: Colors.amber),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Colors.amber, width: 2),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// شريط حالة التسعير (أول مرة أو معتمد أو مسجل)
   Widget _buildPriceStatusHeader(BuildContext context) {
+    if (_isSavedMerchantProduct && !_isFirstTimePrice) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.blue.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.bolt_rounded, color: Colors.blue, size: 18),
+                const SizedBox(width: 6),
+                Text(
+                  'السعر المحفوظ بمتجرك: ${_storedRetailPrice.toStringAsFixed(0)} ريال',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Colors.blue,
+                  ),
+                ),
+              ],
+            ),
+            InkWell(
+              onTap: () => setState(() => _isEditingPrice = !_isEditingPrice),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Text(
+                  _isEditingPrice ? 'إلغاء التعديل' : '✏️ تغيير السعر',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: Colors.blue,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     if (_isFirstTimePrice) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -905,14 +1183,16 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
         ),
-        child: const Row(
+        child: Row(
           children: [
-            Icon(Icons.stars_rounded, color: Colors.amber, size: 20),
-            SizedBox(width: 8),
+            const Icon(Icons.stars_rounded, color: Colors.amber, size: 20),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '✨ أول مرة تمسح هذا الصنف — حدد سعر البيع للزبائن',
-                style: TextStyle(
+                _isCustomProduct
+                    ? '✨ صنف غير مسجل مسبقاً — حدد سعره واسمه ليحفظ لدفترك'
+                    : '✨ أول مرة تمسح هذا الصنف — حدد سعر البيع للزبائن',
+                style: const TextStyle(
                   fontFamily: 'Cairo',
                   fontWeight: FontWeight.bold,
                   fontSize: 12,
@@ -940,7 +1220,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               const Icon(Icons.verified_rounded, color: Color(0xFF27AE60), size: 18),
               const SizedBox(width: 6),
               Text(
-                'السعر المحفوظ: ${_storedRetailPrice.toStringAsFixed(0)} ريال',
+                'السعر المعتمد: ${_storedRetailPrice.toStringAsFixed(0)} ريال',
                 style: const TextStyle(
                   fontFamily: 'Cairo',
                   fontWeight: FontWeight.bold,
@@ -970,7 +1250,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     );
   }
 
-  /// قسم السعر مع حقل الإدخال واقتراحات الأرباح
+  /// قسم السعر مع حقل الإدخال والشرائح السريعة
   Widget _buildPriceSection(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -986,7 +1266,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.w900,
-              fontSize: 18,
+              fontSize: 20,
               color: Color(0xFF27AE60),
             ),
             decoration: InputDecoration(
@@ -1009,12 +1289,13 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
               }
             },
           ),
+          const SizedBox(height: 8),
+          // شرائح التسعير السريعة
           if (_baseWholesalePiecePrice > 0) ...[
-            const SizedBox(height: 8),
             Row(
               children: [
                 const Text(
-                  'اقتراح ربح سريع:',
+                  'اقتراح ربح:',
                   style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
                 ),
                 const SizedBox(width: 8),
@@ -1025,6 +1306,23 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                 _buildMarginChip('+20%', 0.20),
                 const SizedBox(width: 4),
                 _buildMarginChip('+25%', 0.25),
+              ],
+            ),
+          ] else ...[
+            Row(
+              children: [
+                const Text(
+                  'زيادة سريعة:',
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey),
+                ),
+                const SizedBox(width: 6),
+                _buildQuickPriceAddChip('+50', 50),
+                const SizedBox(width: 4),
+                _buildQuickPriceAddChip('+100', 100),
+                const SizedBox(width: 4),
+                _buildQuickPriceAddChip('+250', 250),
+                const SizedBox(width: 4),
+                _buildQuickPriceAddChip('+500', 500),
               ],
             ),
           ],
@@ -1085,11 +1383,34 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     );
   }
 
+  Widget _buildQuickPriceAddChip(String label, double amount) {
+    return InkWell(
+      onTap: () => _addQuickPrice(amount),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.grey.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.grey.withValues(alpha: 0.25)),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF27AE60),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// محدد الوحدة (حبة / كرتون / درزن)
   Widget _buildUnitSelector(BuildContext context) {
     final units = <Widget>[];
 
-    // 1. الحبة
     final isPieceSelected = _selectedUnitLabel == 'حبة';
     units.add(
       ChoiceChip(
@@ -1100,7 +1421,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       ),
     );
 
-    // 2. الكرتون إذا كان معرفاً
     if (_matchedProduct!.itemsPerCarton != null && _matchedProduct!.itemsPerCarton! > 1) {
       final capacity = _matchedProduct!.itemsPerCarton!;
       final isCartonSelected = _selectedUnitLabel == 'كرتون';
@@ -1116,7 +1436,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       );
     }
 
-    // 3. درزن كخيار سريع
     final isDozenSelected = _selectedUnitLabel == 'درزن';
     units.add(const SizedBox(width: 6));
     units.add(
@@ -1158,7 +1477,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             ),
             Row(
               children: [
-                // زر إنقاص
                 IconButton(
                   onPressed: _quantity > 1 ? () => _updateQuantity(_quantity - 1) : null,
                   icon: const Icon(Icons.remove_circle_outline_rounded, size: 26),
@@ -1180,7 +1498,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                     ),
                   ),
                 ),
-                // زر زيادة
                 IconButton(
                   onPressed: () => _updateQuantity(_quantity + 1),
                   icon: const Icon(Icons.add_circle_outline_rounded, size: 26),
@@ -1191,7 +1508,6 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
           ],
         ),
         const SizedBox(height: 6),
-        // أزرار كميات سريعة
         Row(
           children: [
             _buildQuickQtyBtn(1),

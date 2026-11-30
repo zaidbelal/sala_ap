@@ -7,9 +7,11 @@ import '../../services/admin_service.dart';
 import '../../widgets/orders/order_card.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
-// مزود استماع سحابي مفلتر ومرتب زمنياً في الخادم لضمان جلب أحدث الطلبات
+const int _adminOrdersPageSize = 30;
+
+// مزود استماع سحابي مفلتر ومرتب زمنياً في الخادم لضمان جلب أحدث الطلبات بدفعات خفيفة وسريعة
 final adminOrdersLimitProvider =
-    StateProvider.autoDispose.family<int, String>((ref, key) => 150);
+    StateProvider.autoDispose.family<int, String>((ref, key) => _adminOrdersPageSize);
 final adminOrdersRealtimeProvider = StreamProvider.autoDispose
     .family<List<AdminOrder>, List<String>?>((ref, statuses) {
   final limit =
@@ -247,20 +249,24 @@ class _OrdersList extends ConsumerWidget {
           itemBuilder: (_, i) {
             if (i == orders.length) {
               return Center(
-                child: TextButton.icon(
-                  onPressed: () => ref
-                      .read(adminOrdersLimitProvider(limitKey).notifier)
-                      .state += 150,
-                  icon: const Icon(Icons.arrow_downward_rounded),
-                  label: const Text('تحميل المزيد',
-                      style: TextStyle(
-                          fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: TextButton.icon(
+                    onPressed: () => ref
+                        .read(adminOrdersLimitProvider(limitKey).notifier)
+                        .state += _adminOrdersPageSize,
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                    label: const Text('تحميل المزيد من الطلبات',
+                        style: TextStyle(
+                            fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+                  ),
                 ),
               );
             }
             return OrderCard(
               order: orders[i],
               onStatusChanged: () {
+                ref.read(adminServiceProvider).invalidateStatsCache();
                 ref.invalidate(adminStatsProvider);
                 ref.invalidate(adminTodayStatsProvider);
               },

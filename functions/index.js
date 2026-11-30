@@ -2834,6 +2834,14 @@ exports.manageUserAccount = onCall(
           throw new HttpsError("invalid-argument", "حالة التفعيل يجب أن تكون قيمة منطقية");
         }
         const activeBool = isActive;
+        try {
+          const userRecord = await auth.getUser(cleanTargetId);
+          const currentClaims = userRecord.customClaims || {};
+          await auth.setCustomUserClaims(cleanTargetId, {
+            ...currentClaims,
+            is_active: activeBool,
+          });
+        } catch (_) {}
         await targetRef.update({
           is_active: activeBool,
           account_status: activeBool ? "active" : "suspended",

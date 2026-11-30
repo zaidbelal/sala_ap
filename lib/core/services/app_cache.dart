@@ -307,7 +307,7 @@ class AppCache {
         }
       }
 
-      // تحديث الكاش الشامل فقط إذا كان محملاً مسبقاً لتجنب تسميم الكاش ببيانات جزئية (100 منتج فقط)
+      // تحديث الكاش الشامل لحظياً بدقة للكتالوج الكامل
       if (currentList.isNotEmpty) {
         final existingSavedAt = _ram[_keyProducts]?.savedAt;
         final preservedSavedAt = existingSavedAt ?? DateTime.now();

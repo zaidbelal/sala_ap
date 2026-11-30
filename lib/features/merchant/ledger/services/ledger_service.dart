@@ -4,7 +4,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/services/app_cache.dart';
+import '../../../../core/services/local_storage.dart';
 import '../../../../core/utils/arabic_normalizer.dart';
+import '../../barcode/barcode_scanner_screen.dart';
 import '../../products/services/products_service.dart';
 import '../models/ledger_customer.dart';
 import '../models/ledger_entry.dart';
@@ -17,6 +19,9 @@ class LedgerService {
 
   // ذاكرة تخزين مؤقتة محلية لأسعار التجزئة
   static final Map<String, double> _retailPriceCache = {};
+
+  // ذاكرة تخزين للأصناف المخصصة غير المسجلة بالكتالوج (مربوطة بالباركود)
+  static final Map<String, Map<String, dynamic>> _customProductsCache = {};
 
   /// جلب تدفق قائمة العملاء النشطين للتاجر
   static Stream<List<LedgerCustomer>> streamCustomers(String merchantId) {
@@ -263,6 +268,182 @@ class LedgerService {
       }
     }
     return null;
+  }
+
+  /// البحث الشامل والفوري عن المنتج بالباركود (فهرس الرام 0ms + الكاش + السحابة Firestore)
+  static Future<ProductModel?> findProductByBarcodeAsync(String barcode) async {
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
+    if (cleanCode.isEmpty) return null;
+
+    // 1. فحص فوري بذاكرة الفهرس الموحد (0ms)
+    final indexHit = BarcodeIndexManager.instance.find(cleanCode);
+    if (indexHit != null) {
+      return ProductModel.fromMap(indexHit);
+    }
+
+    // 2. فحص كاش المنتجات بالرام
+    final memoryHit = findProductByBarcode(cleanCode);
+    if (memoryHit != null) {
+      BarcodeIndexManager.instance.indexProduct(memoryHit.toJson());
+      return memoryHit;
+    }
+
+    // 3. فحص سحابي سريع مع Firestore
+    final vars = BarcodeTools.variants(cleanCode);
+    final col = _db.collection('products');
+    Map<String, dynamic>? hit;
+
+    try {
+      for (var i = 0; i < vars.length; i += 10) {
+        final chunk = vars.sublist(i, i + 10 > vars.length ? vars.length : i + 10);
+        final snap = await col
+            .where('all_barcodes', arrayContainsAny: chunk)
+            .limit(10)
+            .get(const GetOptions(source: Source.serverAndCache))
+            .timeout(const Duration(seconds: 3));
+        for (final doc in snap.docs) {
+          final data = doc.data();
+          if (data['is_deleted'] != true && data['is_active'] != false) {
+            hit = {'id': doc.id, ...data};
+            break;
+          }
+        }
+        if (hit != null) break;
+      }
+
+      if (hit == null) {
+        for (var i = 0; i < vars.length; i += 30) {
+          final chunk = vars.sublist(i, i + 30 > vars.length ? vars.length : i + 30);
+          final snap = await col
+              .where('barcode', whereIn: chunk)
+              .limit(10)
+              .get(const GetOptions(source: Source.serverAndCache))
+              .timeout(const Duration(seconds: 3));
+          for (final doc in snap.docs) {
+            final data = doc.data();
+            if (data['is_deleted'] != true && data['is_active'] != false) {
+              hit = {'id': doc.id, ...data};
+              break;
+            }
+          }
+          if (hit != null) break;
+        }
+      }
+    } catch (_) {}
+
+    if (hit != null) {
+      BarcodeIndexManager.instance.indexProduct(hit);
+      return ProductModel.fromMap(hit);
+    }
+
+    return null;
+  }
+
+  // ════════════════════════════════════════════════════════════
+  // ⚡ إدارة الأصناف غير المسجلة بالكتالوج والمحفوظة لدفتر التاجر
+  // ════════════════════════════════════════════════════════════
+
+  /// جلب صنف مخصص محلياً أو سحابياً بالباركود مع استرجاع لحظي 0ms
+  static Future<Map<String, dynamic>?> getCustomProduct(String merchantId, String barcode) async {
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
+    if (cleanCode.isEmpty) return null;
+    final stripped = cleanCode.replaceFirst(RegExp(r'^0+'), '');
+
+    // 1. فحص ذاكرة الرام اللحظية
+    if (_customProductsCache.containsKey(cleanCode)) {
+      return _customProductsCache[cleanCode];
+    }
+    if (stripped.isNotEmpty && _customProductsCache.containsKey(stripped)) {
+      return _customProductsCache[stripped];
+    }
+
+    // 2. فحص التخزين المحلي السريع
+    final savedName = AppStorage.getString('ext_name_$cleanCode') ??
+        (stripped.isNotEmpty ? AppStorage.getString('ext_name_$stripped') : null);
+    final savedPrice = AppStorage.getDouble('ext_price_$cleanCode') ??
+        (stripped.isNotEmpty ? AppStorage.getDouble('ext_price_$stripped') : null);
+
+    if (savedName != null && savedName.isNotEmpty && savedPrice != null && savedPrice > 0) {
+      final res = {'name': savedName, 'price': savedPrice, 'barcode': cleanCode};
+      _customProductsCache[cleanCode] = res;
+      if (stripped.isNotEmpty) _customProductsCache[stripped] = res;
+      return res;
+    }
+
+    // 3. فحص سحابة التاجر Firestore عند الحاجة
+    if (merchantId.isNotEmpty) {
+      try {
+        final doc = await _db
+            .collection('profiles')
+            .doc(merchantId)
+            .collection('custom_products')
+            .doc(cleanCode)
+            .get();
+        if (doc.exists && doc.data() != null) {
+          final d = doc.data()!;
+          final name = (d['name'] ?? '').toString();
+          final price = (d['price'] as num?)?.toDouble() ?? 0.0;
+          if (name.isNotEmpty && price > 0) {
+            final res = {'name': name, 'price': price, 'barcode': cleanCode};
+            _customProductsCache[cleanCode] = res;
+            if (stripped.isNotEmpty) _customProductsCache[stripped] = res;
+            await AppStorage.setString('ext_name_$cleanCode', name);
+            await AppStorage.setDouble('ext_price_$cleanCode', price);
+            return res;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// حفظ صنف مخصص في دفتر التاجر ليتم التعرف عليه فورياً وتلقائياً دائماً
+  static Future<void> saveCustomProduct({
+    required String merchantId,
+    required String barcode,
+    required String name,
+    required double price,
+  }) async {
+    final cleanCode = ArabicNormalizer.normalizeDigits(barcode).trim();
+    if (cleanCode.isEmpty || name.trim().isEmpty || price <= 0) return;
+    final stripped = cleanCode.replaceFirst(RegExp(r'^0+'), '');
+
+    final itemData = {
+      'name': name.trim(),
+      'price': price,
+      'barcode': cleanCode,
+      'is_custom': true,
+    };
+
+    _customProductsCache[cleanCode] = itemData;
+    if (stripped.isNotEmpty) _customProductsCache[stripped] = itemData;
+
+    // حفظ محلي فوري
+    await AppStorage.setString('ext_name_$cleanCode', name.trim());
+    await AppStorage.setDouble('ext_price_$cleanCode', price);
+    if (stripped.isNotEmpty) {
+      await AppStorage.setString('ext_name_$stripped', name.trim());
+      await AppStorage.setDouble('ext_price_$stripped', price);
+    }
+
+    // مزامنة سحابية لحساب التاجر لحفظ الأصناف مدى الحياة
+    if (merchantId.isNotEmpty) {
+      try {
+        await _db
+            .collection('profiles')
+            .doc(merchantId)
+            .collection('custom_products')
+            .doc(cleanCode)
+            .set({
+          'barcode': cleanCode,
+          'name': name.trim(),
+          'price': price,
+          'updated_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('❌ Error syncing custom product to Firestore: $e');
+      }
+    }
   }
 
   /// احتساب سعر الحبة الافتراضي بناءً على الكرتون أو وحدات البيع

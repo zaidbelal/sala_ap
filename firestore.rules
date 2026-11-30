@@ -14,27 +14,43 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role;
     }
 
+    // 🔒 التحقق الفوري عبر JWT Custom Claims دون أي قراءات Firestore إضافية
+    function hasClaimRole(roles) {
+      return isSignedIn() &&
+        request.auth.token.role != null &&
+        request.auth.token.role in roles &&
+        request.auth.token.is_banned != true &&
+        request.auth.token.is_active != false;
+    }
+
     function isAdmin() {
-      return userProfileExists() &&
+      return hasClaimRole(['admin', 'super_admin', 'accountant', 'warehouse_manager']) ||
+        (userProfileExists() &&
         getUserRole() in ['admin', 'super_admin', 'accountant', 'warehouse_manager'] &&
         get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_banned != true &&
-        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_active == true;
+        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_active == true);
     }
 
     function isDriver() {
-      return userProfileExists() &&
+      return hasClaimRole(['driver']) ||
+        (userProfileExists() &&
         getUserRole() == 'driver' &&
         get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_banned != true &&
-        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_active == true;
+        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_active == true);
     }
 
     function isActiveMerchant(merchantId) {
       return isSignedIn() &&
         request.auth.uid == merchantId &&
-        exists(/databases/$(database)/documents/profiles/$(merchantId)) &&
-        get(/databases/$(database)/documents/profiles/$(merchantId)).data.role == 'merchant' &&
-        get(/databases/$(database)/documents/profiles/$(merchantId)).data.is_banned != true &&
-        get(/databases/$(database)/documents/profiles/$(merchantId)).data.is_active == true;
+        (
+          (request.auth.token.role == 'merchant' &&
+           request.auth.token.is_banned != true &&
+           request.auth.token.is_active != false) ||
+          (exists(/databases/$(database)/documents/profiles/$(merchantId)) &&
+           get(/databases/$(database)/documents/profiles/$(merchantId)).data.role == 'merchant' &&
+           get(/databases/$(database)/documents/profiles/$(merchantId)).data.is_banned != true &&
+           get(/databases/$(database)/documents/profiles/$(merchantId)).data.is_active == true)
+        );
     }
 
     function orderExists(orderId) {
@@ -80,6 +96,17 @@ service cloud.firestore {
           request.resource.data.price >= 0 &&
           request.resource.data.updated_at is timestamp;
         allow delete: if false;
+      }
+
+      match /custom_products/{barcode} {
+        allow read: if isActiveMerchant(userId);
+        allow create, update: if isActiveMerchant(userId) &&
+          request.resource.data.price is number &&
+          request.resource.data.price >= 0 &&
+          request.resource.data.name is string &&
+          request.resource.data.name.size() > 0 &&
+          request.resource.data.name.size() <= 200;
+        allow delete: if isActiveMerchant(userId);
       }
     }
 

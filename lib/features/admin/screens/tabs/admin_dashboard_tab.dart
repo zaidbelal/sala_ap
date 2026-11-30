@@ -52,10 +52,14 @@ class AdminDashboardTab extends ConsumerWidget {
         // ✅ جديد: سحب للتحديث
         color: AppColors.primary,
         onRefresh: () async {
+          ref.read(adminServiceProvider).invalidateStatsCache();
           ref.invalidate(adminStatsProvider);
           ref.invalidate(adminTodayStatsProvider);
           try {
-            await ref.read(adminStatsProvider.future);
+            await Future.wait([
+              ref.read(adminStatsProvider.future),
+              ref.read(adminTodayStatsProvider.future),
+            ]);
           } catch (e) {
             if (kDebugMode) {
               debugPrint('[AdminDashboardTab] refresh failed: $e');

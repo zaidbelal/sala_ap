@@ -22,7 +22,7 @@ class OrdersTab extends ConsumerStatefulWidget {
 class _OrdersTabState extends ConsumerState<OrdersTab>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  static const int _ordersPageSize = 100;
+  static const int _ordersPageSize = 30;
   DocumentSnapshot<Map<String, dynamic>>? _ordersCursor;
   final Map<String, Map<String, dynamic>> _olderOrders = {};
   bool _hasMoreOrders = true;
@@ -80,7 +80,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
           .collection('orders')
           .where('merchant_id', isEqualTo: merchantId)
           .orderBy('created_at', descending: true)
-          .limit(50)
+          .limit(_ordersPageSize)
           .get(const GetOptions(source: Source.serverAndCache));
       if (initialDocs.docs.isEmpty) return;
       cursor = initialDocs.docs.last;
@@ -232,7 +232,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
                         .toList();
                   }
 
-                  final canLoadOlder = _hasMoreOrders && allOrders.length >= 50;
+                  final canLoadOlder = _hasMoreOrders && allOrders.length >= _ordersPageSize;
 
                   return TabBarView(
                     controller: _tabController,

@@ -9,11 +9,29 @@ import 'dart:async';
 final adminServiceProvider = Provider((ref) => AdminService());
 
 final adminStatsProvider = FutureProvider.autoDispose<AdminStats>((ref) async {
+  // كاش ذكي لمدة 5 دقائق يمنع تكرار الاستعلامات السبعة الثقيلة عند التنقل بين التبويبات
+  final link = ref.keepAlive();
+  Timer? timer;
+  ref.onDispose(() => timer?.cancel());
+  ref.onCancel(() {
+    timer = Timer(const Duration(minutes: 5), () => link.close());
+  });
+  ref.onResume(() => timer?.cancel());
+
   return ref.read(adminServiceProvider).getStats();
 });
 
 final adminTodayStatsProvider =
     FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  // كاش ذكي لمدة 5 دقائق يمنع تكرار استعلامات مبيعات اليوم عند كل فتح للشاشة
+  final link = ref.keepAlive();
+  Timer? timer;
+  ref.onDispose(() => timer?.cancel());
+  ref.onCancel(() {
+    timer = Timer(const Duration(minutes: 5), () => link.close());
+  });
+  ref.onResume(() => timer?.cancel());
+
   return ref.read(adminServiceProvider).getTodayStats();
 });
 
@@ -137,6 +155,22 @@ class AdminOrder {
 class AdminService {
   final _db = FirebaseFirestore.instance;
   Future<void>? _financialMigrationFuture;
+
+  // ── ذاكرة كاش ذكية (5 دقائق) لإحصائيات لوحة التحكم ──
+  AdminStats? _cachedStats;
+  DateTime? _statsCachedAt;
+  static const Duration _statsCacheTtl = Duration(minutes: 5);
+
+  Map<String, dynamic>? _cachedTodayStats;
+  DateTime? _todayStatsCachedAt;
+  static const Duration _todayStatsCacheTtl = Duration(minutes: 5);
+
+  void invalidateStatsCache() {
+    _cachedStats = null;
+    _statsCachedAt = null;
+    _cachedTodayStats = null;
+    _todayStatsCachedAt = null;
+  }
 
   Future<void> ensureFinancialFieldsMigrated() async {
     _financialMigrationFuture ??= _runFinancialFieldsMigration();
@@ -312,7 +346,14 @@ class AdminService {
   }
 
 // ── إحصائيات دقيقة وفورية وشاملة مع معالجة حتمية لجميع مصادر الحقول ──
-  Future<AdminStats> getStats() async {
+  Future<AdminStats> getStats({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedStats != null &&
+        _statsCachedAt != null &&
+        DateTime.now().difference(_statsCachedAt!) < _statsCacheTtl) {
+      return _cachedStats!;
+    }
+
     int totalOrders = 0;
     int pendingOrders = 0;
     int totalMerchants = 0;
@@ -531,7 +572,7 @@ class AdminService {
     final bool hasValidCostData = totalProfit < 0 ||
         (netRevenue > 0 && (netRevenue - totalProfit).abs() > 0.01);
 
-    return AdminStats(
+    final statsResult = AdminStats(
       totalOrders: totalOrders,
       pendingOrders: pendingOrders,
       deliveredOrders: deliveredOrders,
@@ -545,9 +586,19 @@ class AdminService {
       isPartial: isPartial,
       failureReason: failureReason,
     );
+    _cachedStats = statsResult;
+    _statsCachedAt = DateTime.now();
+    return statsResult;
   }
 
-  Future<Map<String, dynamic>> getTodayStats() async {
+  Future<Map<String, dynamic>> getTodayStats({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedTodayStats != null &&
+        _todayStatsCachedAt != null &&
+        DateTime.now().difference(_todayStatsCachedAt!) < _todayStatsCacheTtl) {
+      return _cachedTodayStats!;
+    }
+
     final nowYemen = DateTime.now().toUtc().add(const Duration(hours: 3));
     final startOfDay = DateTime.utc(nowYemen.year, nowYemen.month, nowYemen.day)
         .subtract(const Duration(hours: 3));
@@ -572,11 +623,14 @@ class AdminService {
       final sumTotal =
           sumTotalAmount > sumTotalLegacy ? sumTotalAmount : sumTotalLegacy;
 
-      return {
+      final res = {
         'revenue': sumTotal,
         'orders': countOrders.toDouble(),
         'is_error': false,
       };
+      _cachedTodayStats = res;
+      _todayStatsCachedAt = DateTime.now();
+      return res;
     } catch (_) {
       // المحاولة الثانية (احتياطية لا تتطلب أي فهرس مركب): جلب الطلبات المسلمة والفلترة محلياً
       try {
@@ -612,11 +666,14 @@ class AdminService {
           }
         }
 
-        return {
+        final res = {
           'revenue': revenue,
           'orders': count.toDouble(),
           'is_error': false,
         };
+        _cachedTodayStats = res;
+        _todayStatsCachedAt = DateTime.now();
+        return res;
       } catch (_) {
         return {
           'revenue': 0.0,

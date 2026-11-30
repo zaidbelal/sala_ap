@@ -1002,9 +1002,20 @@ class BarcodeIndexManager {
       }
     }
 
+    if (product['units'] is List) {
+      for (final u in (product['units'] as List).whereType<Map>()) {
+        if (u['barcode'] != null) addVar(u['barcode'].toString());
+      }
+    }
+
     if (product['variants'] is List) {
       for (final v in (product['variants'] as List).whereType<Map>()) {
         if (v['barcode'] != null) addVar(v['barcode'].toString());
+        if (v['units'] is List) {
+          for (final vu in (v['units'] as List).whereType<Map>()) {
+            if (vu['barcode'] != null) addVar(vu['barcode'].toString());
+          }
+        }
       }
     }
   }

@@ -44,8 +44,8 @@ class LedgerEntry {
     List<LedgerItem> parsedItems = [];
     if (rawItems is List) {
       parsedItems = rawItems
-          .whereType<Map<String, dynamic>>()
-          .map((m) => LedgerItem.fromMap(m))
+          .whereType<Map>()
+          .map((m) => LedgerItem.fromMap(Map<String, dynamic>.from(m)))
           .toList();
     }
 
