@@ -407,80 +407,102 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
 
     return Scaffold(
       backgroundColor: Colors.black,
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
-        child: Stack(
-          children: [
-            // 1. الكاميرا في الخلفية تظل نشطة ومستمرة
-            Positioned.fill(
-              child: MobileScanner(
-                controller: _scannerController,
-                onDetect: _handleBarcodeDetected,
-              ),
-            ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final mediaQuery = MediaQuery.of(context);
+            final rawBottomInset = mediaQuery.viewInsets.bottom;
+            final consumedBottomPadding =
+                (mediaQuery.viewPadding.bottom - rawBottomInset)
+                    .clamp(0.0, mediaQuery.viewPadding.bottom);
+            final bottomInset =
+                (rawBottomInset - consumedBottomPadding)
+                    .clamp(0.0, constraints.maxHeight);
+            final availableHeight = (constraints.maxHeight - bottomInset)
+                .clamp(140.0, constraints.maxHeight);
+            final sheetMaxHeight = bottomInset > 0
+                ? (availableHeight - 8).clamp(140.0, availableHeight)
+                : constraints.maxHeight * 0.86;
 
-            // 2. إطار الاستهداف وشعاع الليزر عند عدم اختيار منتج
-            if (!isProductSelected) _buildLaserScannerOverlay(context),
-
-            // 3. مؤشر معالجة سريعة
-            if (_isProcessing && !isProductSelected)
-              Positioned.fill(
-                child: Container(
-                  color: Colors.black.withValues(alpha: 0.5),
-                  child: const Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(color: Color(0xFF27AE60)),
-                        SizedBox(height: 12),
-                        Text(
-                          'جارٍ البحث والتعرف على الصنف...',
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
+            return Stack(
+              children: [
+                // 1. الكاميرا في الخلفية تظل نشطة ومستمرة
+                Positioned.fill(
+                  child: MobileScanner(
+                    controller: _scannerController,
+                    onDetect: _handleBarcodeDetected,
                   ),
                 ),
-              ),
 
-            // 4. الشريط العلوي العائم (فلاش، كاميرا، إغلاق، عنوان)
-            Positioned(
-              top: 12,
-              left: 16,
-              right: 16,
-              child: _buildTopControlBar(context),
-            ),
+                // 2. إطار الاستهداف وشعاع الليزر عند عدم اختيار منتج
+                if (!isProductSelected) _buildLaserScannerOverlay(context),
 
-            // 5. رسالة النجاح الطافية عند الإضافة المتتابعة
-            if (_floatingToastMessage != null)
-              Positioned(
-                top: 76,
-                left: 20,
-                right: 20,
-                child: _buildFloatingToastBanner(),
-              ),
+                // 3. مؤشر معالجة سريعة
+                if (_isProcessing && !isProductSelected)
+                  Positioned.fill(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      child: const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(color: Color(0xFF27AE60)),
+                            SizedBox(height: 12),
+                            Text(
+                              'جارٍ البحث والتعرف على الصنف...',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
 
-            // 6. شريط ملخص الجلسة السفلية (عندما لا تكون بطاقة المنتج مفتوحة)
-            if (!isProductSelected)
-              Positioned(
-                bottom: 20,
-                left: 16,
-                right: 16,
-                child: _buildSessionSummaryBar(context),
-              ),
+                // 4. الشريط العلوي العائم (فلاش، كاميرا، إغلاق، عنوان)
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  right: 16,
+                  child: _buildTopControlBar(context),
+                ),
 
-            // 7. بطاقة تفاصيل المنتج والتسعير المنسدلة الاحترافية عند التقاط الباركود
-            if (isProductSelected)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _buildProductPricingBottomSheet(context),
-              ),
-          ],
+                // 5. رسالة النجاح الطافية عند الإضافة المتتابعة
+                if (_floatingToastMessage != null)
+                  Positioned(
+                    top: 76,
+                    left: 20,
+                    right: 20,
+                    child: _buildFloatingToastBanner(),
+                  ),
+
+                // 6. شريط ملخص الجلسة السفلية (عندما لا تكون بطاقة المنتج مفتوحة)
+                if (!isProductSelected)
+                  Positioned(
+                    bottom: 20,
+                    left: 16,
+                    right: 16,
+                    child: _buildSessionSummaryBar(context),
+                  ),
+
+                // 7. بطاقة تفاصيل المنتج والتسعير المنسدلة الاحترافية عند التقاط الباركود
+                if (isProductSelected)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: bottomInset,
+                    child: _buildProductPricingBottomSheet(
+                      context,
+                      maxHeight: sheetMaxHeight,
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -720,8 +742,10 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
   }
 
   /// بطاقة تحديد السعر والكمية المنسدلة الاحترافية
-  Widget _buildProductPricingBottomSheet(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+  Widget _buildProductPricingBottomSheet(
+    BuildContext context, {
+    required double maxHeight,
+  }) {
     final currentParsedPrice = double.tryParse(
             ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
         _unitPrice;
@@ -729,9 +753,9 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.86,
+        maxHeight: maxHeight,
       ),
-      padding: EdgeInsets.fromLTRB(18, 14, 18, 14 + bottomInset),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
       decoration: BoxDecoration(
         color: context.bgCard,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
@@ -740,6 +764,7 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
         ],
       ),
       child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
