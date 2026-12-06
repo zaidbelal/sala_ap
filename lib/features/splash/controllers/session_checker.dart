@@ -176,6 +176,22 @@ class SessionChecker {
           _ => SessionResult.merchant,
         };
       }
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'user-token-revoked' ||
+          e.code == 'user-disabled' ||
+          e.code == 'invalid-user-token') {
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+        await AppStorage.clearUserData();
+        return SessionResult.unauthenticated;
+      }
+      if (AppStorage.isBanned) {
+        return SessionResult.unauthenticated;
+      }
+      unawaited(RealtimeHub()
+          .startForUser(userId, role: AppStorage.normalizedUserRole));
+      return localSessionResult();
     } catch (_) {
       // [FIX D-02] عند انقطاع الشبكة: نتحقق من الحظر محلياً أولاً
       // إذا كان المستخدم محظوراً في الكاش المحلي نرفضه فوراً حتى بدون شبكة

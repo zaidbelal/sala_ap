@@ -2813,15 +2813,13 @@ exports.manageUserAccount = onCall(
             role: cleanRole,
             purpose: "registered",
           });
-          await auth.revokeRefreshTokens(cleanTargetId);
         } catch (authErr) {
-          console.error(`[manageUserAccount] Failed to set claims/revoke tokens for ${cleanTargetId}:`, authErr);
+          console.error(`[manageUserAccount] Failed to set claims for ${cleanTargetId}:`, authErr);
           throw new HttpsError("internal", "تعذر توثيق الصلاحيات في خادم الأمان، لم يتم إجراء أي تغيير");
         }
 
         const updates = {
           role: cleanRole,
-          tokens_revoked_at: FieldValue.serverTimestamp(),
           updated_at: FieldValue.serverTimestamp(),
         };
 

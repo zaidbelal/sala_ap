@@ -16,6 +16,12 @@ class AppStorage {
   static bool _initialized = false;
   static String? _appDocsPath;
   static String? get appDocsPath => _appDocsPath;
+
+  /// إشعار لحظي لتغيّر حالة المصادقة أو الرتبة لتحديث GoRouter فوراً
+  static final ValueNotifier<int> roleVersion = ValueNotifier<int>(0);
+  static void notifyAuthChanged() {
+    roleVersion.value++;
+  }
   static const _secureStorage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
@@ -112,6 +118,7 @@ class AppStorage {
     if (kDebugMode) {
       debugPrint('🗑️ LocalStorage: user data cleared safely');
     }
+    notifyAuthChanged();
   }
 
   // ── Getters ──
@@ -264,6 +271,7 @@ class AppStorage {
     }
     await Future.wait(batch.cast<Future<void>>());
     if (kDebugMode) debugPrint('💾 LocalStorage: user saved — role=$role');
+    notifyAuthChanged();
   }
 
   /// مسح كل شيء مع الاحتفاظ بحالة الفتح الأول والإعدادات

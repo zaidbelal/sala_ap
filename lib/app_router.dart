@@ -54,16 +54,22 @@ const _protectedDriverRoutes = [AppRoutes.driverHome];
 /// مراقب استباقي يربط أحداث مصادقة Firebase بـ GoRouter لإعادة تقييم المسارات لحظياً
 class _RouterAuthListener extends ChangeNotifier {
   late final StreamSubscription<User?> _sub;
+  late final VoidCallback _storageListener;
 
   _RouterAuthListener() {
     _sub = FirebaseAuth.instance.userChanges().listen((_) {
       notifyListeners();
     });
+    _storageListener = () {
+      notifyListeners();
+    };
+    AppStorage.roleVersion.addListener(_storageListener);
   }
 
   @override
   void dispose() {
     _sub.cancel();
+    AppStorage.roleVersion.removeListener(_storageListener);
     super.dispose();
   }
 }

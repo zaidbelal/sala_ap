@@ -208,37 +208,39 @@ class AuthService {
   // ══════════════════════════════════════════
   // حفظ بيانات المستخدم محلياً
   // ══════════════════════════════════════════
-  /// مصدر الحقيقة الموحد للتحقق التشفيري من الرتبة مع اعتماد تعديلات الإدارة المباشرة
+  static const _validRoles = {
+    'merchant',
+    'driver',
+    'accountant',
+    'admin',
+    'super_admin',
+    'warehouse_manager',
+  };
+
+  /// مصدر الحقيقة الموحد للتحقق من الرتبة مع اعتماد تغييرات الإدارة الفورية في Firestore
   static String resolveVerifiedRole({
     required String docRole,
     required String? claimsRole,
   }) {
     final cleanDocRole = docRole.trim().toLowerCase();
     final cleanClaimRole = claimsRole?.trim().toLowerCase();
-    const privilegedRoles = {
-      'admin',
-      'super_admin',
-      'accountant',
-      'warehouse_manager',
-      'driver',
-    };
 
     // تطابق تام بين التوكن وقاعدة البيانات
-    if (cleanClaimRole != null && cleanClaimRole == cleanDocRole) {
+    if (cleanClaimRole != null &&
+        cleanClaimRole == cleanDocRole &&
+        _validRoles.contains(cleanDocRole)) {
       return cleanDocRole;
     }
 
-    // اعتماد الرتبة الإدارية المعدلة في Firestore تلقائياً لمزامنتها
-    if (privilegedRoles.contains(cleanDocRole)) {
-      if (cleanClaimRole == null || cleanClaimRole == 'merchant') {
-        return cleanDocRole;
-      }
+    // اعتماد الرتبة المعتمدة في مستند Firestore الخادمي عند تعديل الإدارة لها لأي دور صالح
+    if (_validRoles.contains(cleanDocRole)) {
+      return cleanDocRole;
     }
 
-    if (cleanClaimRole != null && cleanClaimRole.isNotEmpty) {
+    if (cleanClaimRole != null && _validRoles.contains(cleanClaimRole)) {
       return cleanClaimRole;
     }
-    return cleanDocRole.isNotEmpty ? cleanDocRole : 'merchant';
+    return 'merchant';
   }
 
   Future<void> saveUserLocally(

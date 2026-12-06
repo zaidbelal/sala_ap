@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -388,8 +389,8 @@ class RealtimeHub {
         }
         return;
       }
-      if (newRole != AppStorage.userRole) {
-        // 🔒 فحص التوكن المشفر مع حماية الجلسة من التخفيض القسري عند ضعف الشبكة
+      if (newRole != AppStorage.normalizedUserRole) {
+        // 🔒 مزامنة فورية للـ Claims وتحديث الجلسة والواجهة بدون إعادة تشغيل أو حذف التطبيق
         IdTokenResult? tokenResult;
         bool networkFailed = false;
         try {
@@ -397,7 +398,7 @@ class RealtimeHub {
               ?.getIdTokenResult(true)
               .timeout(const Duration(seconds: 5));
         } on FirebaseAuthException catch (e) {
-          if (e.code == 'user-token-revoked') {
+          if (e.code == 'user-token-revoked' || e.code == 'user-disabled') {
             await resetOnSignOut();
             try {
               await FirebaseAuth.instance
@@ -415,7 +416,6 @@ class RealtimeHub {
           networkFailed = true;
         }
 
-        // في حال فشل الاتصال بالشبكة نؤجل التحقق ولا نجرّد المستخدم من رتبته فوراً
         if (networkFailed && tokenResult == null) {
           return;
         }
@@ -428,81 +428,54 @@ class RealtimeHub {
           return;
         }
 
-        final verifiedClaimRole =
+        var verifiedClaimRole =
             (tokenResult?.claims?['role'] as String?)?.trim().toLowerCase();
-        const privileged = {
-          'admin',
-          'super_admin',
-          'accountant',
-          'warehouse_manager',
-          'driver',
-        };
 
-        final bool isAwaitingClaims =
-            privileged.contains(newRole) && verifiedClaimRole != newRole;
+        if (verifiedClaimRole != newRole) {
+          try {
+            await FirebaseFunctions.instanceFor(region: 'us-central1')
+                .httpsCallable(
+                  'syncPhoneAuthProfile',
+                  options:
+                      HttpsCallableOptions(timeout: const Duration(seconds: 6)),
+                )
+                .call();
+            tokenResult = await FirebaseAuth.instance.currentUser
+                ?.getIdTokenResult(true)
+                .timeout(const Duration(seconds: 5));
+            verifiedClaimRole =
+                (tokenResult?.claims?['role'] as String?)?.trim().toLowerCase();
+          } catch (_) {}
+        }
 
-        final secureRole = isAwaitingClaims
-            ? (AppStorage.userRole ?? 'merchant')
-            : AuthService.resolveVerifiedRole(
-                docRole: newRole,
-                claimsRole: verifiedClaimRole,
-              );
+        final secureRole = AuthService.resolveVerifiedRole(
+          docRole: newRole,
+          claimsRole: verifiedClaimRole,
+        );
+
         await AppStorage.saveUserData(
           userId: userId,
           role: secureRole,
           name: data['full_name'] as String?,
-          storeName: data['store_name'] as String?, // 👈 حفظ اسم المتجر
+          storeName: data['store_name'] as String?,
           phone: data['phone_number'] as String?,
         );
 
-        // 🚀 معالجة التعليق: فحص مؤجل ذكي لتطبيق الترقية فور وصول الـ Claims من السيرفر
-        if (isAwaitingClaims) {
-          Future.delayed(const Duration(seconds: 3), () async {
-            if (!_initialized || AppStorage.userId != userId) return;
-            try {
-              final tokenResultRetry = await FirebaseAuth.instance.currentUser
-                  ?.getIdTokenResult(true);
-              final claimRoleRetry =
-                  (tokenResultRetry?.claims?['role'] as String?)
-                      ?.trim()
-                      .toLowerCase();
-
-              if (claimRoleRetry == newRole) {
-                await AppStorage.saveUserData(
-                  userId: userId,
-                  role: newRole,
-                  name: data['full_name'] as String?,
-                  storeName: data['store_name'] as String?,
-                  phone: data['phone_number'] as String?,
-                );
-                await startForUser(userId, role: newRole);
-                final retryCtx =
-                    NotificationService.navigatorKey.currentContext;
-                if (retryCtx != null &&
-                    retryCtx.mounted &&
-                    AppStorage.isLoggedIn) {
-                  final nextRoute = switch (newRole) {
-                    'accountant' => '/accountant',
-                    'admin' ||
-                    'super_admin' ||
-                    'warehouse_manager' =>
-                      '/admin',
-                    'driver' => '/driver',
-                    _ => '/merchant',
-                  };
-                  retryCtx.go(nextRoute);
-                }
-              }
-            } catch (_) {}
-          });
+        final container = _container;
+        if (container != null) {
+          try {
+            container.invalidate(realtimeNotifsProvider);
+            container.invalidate(merchantOrdersProvider);
+            container.invalidate(realtimeConfirmedOrdersProvider);
+            container.invalidate(realtimeMyShippedOrdersProvider);
+          } catch (_) {}
         }
 
         unawaited(NotificationService.instance.saveTokenToFirestore(userId));
-        Future.microtask(() async {
-          if (AppStorage.userId == userId && _initialized) {
-            await startForUser(userId, role: secureRole);
-          }
-        });
+        _activeUserRole = null;
+        if (AppStorage.userId == userId && _initialized) {
+          await startForUser(userId, role: secureRole);
+        }
 
         final targetRoute = switch (secureRole) {
           'accountant' => '/accountant',
