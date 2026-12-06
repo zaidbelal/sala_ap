@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/thermal_printer_service.dart';
 import '../../../../core/services/image_precache_service.dart';
@@ -172,9 +173,9 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
   Widget build(BuildContext context) {
     return Container(
       height: MediaQuery.of(context).size.height * 0.9,
-      decoration: const BoxDecoration(
-        color: Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: context.bgPage,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(
         children: [
@@ -184,7 +185,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
             width: 40,
             height: 4,
             decoration: BoxDecoration(
-                color: Colors.grey[300],
+                color: context.borderColor,
                 borderRadius: BorderRadius.circular(2)),
           ),
           Padding(
@@ -194,13 +195,14 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
                 const Icon(Icons.print_rounded,
                     color: AppColors.primary, size: 22),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
                     'معاينة الطباعة الحرارية',
                     style: TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 15,
-                        fontWeight: FontWeight.w800),
+                        fontWeight: FontWeight.w800,
+                        color: context.textPrimary),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -208,8 +210,9 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
                 Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade200,
+                    color: context.bgInput,
                     borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: context.borderColor),
                   ),
                   child: Row(
                     children: [
@@ -233,7 +236,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
                               fontWeight: FontWeight.w800,
                               color: _paperSize == PaperSize.mm58
                                   ? Colors.white
-                                  : Colors.black87,
+                                  : context.textPrimary,
                             ),
                           ),
                         ),
@@ -258,7 +261,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
                               fontWeight: FontWeight.w800,
                               color: _paperSize == PaperSize.mm80
                                   ? Colors.white
-                                  : Colors.black87,
+                                  : context.textPrimary,
                             ),
                           ),
                         ),
@@ -269,7 +272,7 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(height: 1, color: context.borderColor),
 
           // معاينة الإيصال
           Expanded(
@@ -297,13 +300,14 @@ class _ThermalPrintPreviewSheetState extends State<ThermalPrintPreviewSheet> {
           // أزرار التحكم والطباعة
           Container(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-            decoration: const BoxDecoration(
-              color: Colors.white,
+            decoration: BoxDecoration(
+              color: context.bgHeader,
+              border: Border(top: BorderSide(color: context.borderColor)),
               boxShadow: [
                 BoxShadow(
-                    color: Colors.black12,
+                    color: context.shadowColor,
                     blurRadius: 10,
-                    offset: Offset(0, -2))
+                    offset: const Offset(0, -2))
               ],
             ),
             child: Row(

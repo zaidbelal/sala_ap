@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import '../../../../../core/constants/app_colors.dart';
 
 class CatalogItemTile extends StatelessWidget {
@@ -21,10 +22,11 @@ class CatalogItemTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: context.borderColor),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 6)
+          BoxShadow(color: context.shadowColor, blurRadius: 6)
         ],
       ),
       child: ListTile(
@@ -40,14 +42,17 @@ class CatalogItemTile extends StatelessWidget {
               : const CatalogIconBox(),
         ),
         title: Text(name,
-            style: const TextStyle(
+            style: TextStyle(
                 fontFamily: 'Cairo',
                 fontWeight: FontWeight.w700,
-                fontSize: 14)),
+                fontSize: 14,
+                color: context.textPrimary)),
         subtitle: subtitle != null
             ? Text(subtitle!,
                 style: TextStyle(
-                    fontFamily: 'Cairo', fontSize: 12, color: Colors.grey[500]))
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: context.textSecondary))
             : null,
         trailing: IconButton(
           icon: const Icon(Icons.delete_rounded, color: Colors.red, size: 20),
@@ -81,9 +86,9 @@ class CatalogPlaceholderImage extends StatelessWidget {
     return Container(
       width: 80,
       height: 80,
-      color: const Color(0xFFF5F5F5),
+      color: context.bgInput,
       child:
-          const Icon(Icons.image_outlined, color: Color(0xFFCCCCCC), size: 28),
+          Icon(Icons.image_outlined, color: context.textHint, size: 28),
     );
   }
 }
@@ -153,17 +158,18 @@ class CatalogSmallField extends StatelessWidget {
       keyboardType: type,
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(
-            fontFamily: 'Cairo', fontSize: 12, color: Color(0xFFAAAAAA)),
+        hintStyle: TextStyle(
+            fontFamily: 'Cairo', fontSize: 12, color: context.textHint),
         filled: true,
-        fillColor: const Color(0xFFF8FAFB),
+        fillColor: context.bgInput,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide.none),
       ),
-      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+      style: TextStyle(
+          fontFamily: 'Cairo', fontSize: 13, color: context.textPrimary),
     );
   }
 }
@@ -190,19 +196,20 @@ class CatalogEditField extends StatelessWidget {
       inputFormatters: inputFormatters,
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(
-            fontFamily: 'Cairo', fontSize: 12, color: Color(0xFFAAAAAA)),
+        hintStyle: TextStyle(
+            fontFamily: 'Cairo', fontSize: 12, color: context.textHint),
         prefixIcon:
-            icon != null ? Icon(icon, size: 18, color: Colors.grey[400]) : null,
+            icon != null ? Icon(icon, size: 18, color: context.textHint) : null,
         filled: true,
-        fillColor: const Color(0xFFF8FAFB),
+        fillColor: context.bgInput,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide.none),
       ),
-      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+      style: TextStyle(
+          fontFamily: 'Cairo', fontSize: 13, color: context.textPrimary),
     );
   }
 }
@@ -216,11 +223,13 @@ class CatalogEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 60, color: Colors.grey[200]),
+        Icon(icon, size: 60, color: context.textHint.withValues(alpha: 0.45)),
         const SizedBox(height: 10),
         Text(label,
             style: TextStyle(
-                fontFamily: 'Cairo', color: Colors.grey[400], fontSize: 14)),
+                fontFamily: 'Cairo',
+                color: context.textSecondary,
+                fontSize: 14)),
       ]),
     );
   }

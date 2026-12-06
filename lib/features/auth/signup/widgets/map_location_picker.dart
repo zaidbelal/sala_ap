@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import '../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/widgets/app_map.dart';
 
@@ -27,7 +28,7 @@ class _MapLocationPickerSheetState extends State<MapLocationPickerSheet> {
   @override
   void initState() {
     super.initState();
-    _selectedLocation = widget.initialLocation ?? _districtCenter;
+    _selectedLocation = widget.initialLocation;
   }
 
   @override
@@ -35,9 +36,9 @@ class _MapLocationPickerSheetState extends State<MapLocationPickerSheet> {
     return SafeArea(
       child: Container(
         height: MediaQuery.of(context).size.height * 0.93,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(
+        decoration: BoxDecoration(
+          color: context.bgCard,
+          borderRadius: const BorderRadius.vertical(
             top: Radius.circular(28),
           ),
         ),
@@ -48,7 +49,7 @@ class _MapLocationPickerSheetState extends State<MapLocationPickerSheet> {
               width: 42,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey[300],
+                color: context.borderColor,
                 borderRadius: BorderRadius.circular(20),
               ),
             ),
@@ -61,19 +62,20 @@ class _MapLocationPickerSheetState extends State<MapLocationPickerSheet> {
                     color: AppColors.primary,
                   ),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'حدد موقع البقالة',
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
+                        color: context.textPrimary,
                       ),
                     ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
+                    icon: Icon(Icons.close_rounded, color: context.textPrimary),
                   ),
                 ],
               ),
@@ -115,7 +117,7 @@ class _MapLocationPickerSheetState extends State<MapLocationPickerSheet> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.grey[300],
+                    disabledBackgroundColor: context.bgInput,
                   ),
                 ),
               ),

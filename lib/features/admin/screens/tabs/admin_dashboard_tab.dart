@@ -35,16 +35,35 @@ final _permanentProfitProvider = StreamProvider.autoDispose<double>((ref) {
   return ref.read(adminServiceProvider).watchPermanentProfit();
 });
 
+final _dashboardPeriodProvider = StateProvider.autoDispose<String>((ref) => 'all');
+
+final _dashboardPeriodStatsProvider =
+    FutureProvider.autoDispose<AdminStats>((ref) {
+  final period = ref.watch(_dashboardPeriodProvider);
+  return ref.read(adminServiceProvider).getPeriodStats(period);
+});
+
 // ══════════════════════════════════════════════
 // الشاشة الرئيسية
 // ══════════════════════════════════════════════
 class AdminDashboardTab extends ConsumerWidget {
   final VoidCallback? onNavigateToOrders;
-  const AdminDashboardTab({super.key, this.onNavigateToOrders});
+  final VoidCallback? onNavigateToPendingOrders;
+  final VoidCallback? onNavigateToMerchants;
+  final VoidCallback? onNavigateToReturns;
+
+  const AdminDashboardTab({
+    super.key,
+    this.onNavigateToOrders,
+    this.onNavigateToPendingOrders,
+    this.onNavigateToMerchants,
+    this.onNavigateToReturns,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(adminStatsProvider);
+    final period = ref.watch(_dashboardPeriodProvider);
+    final statsAsync = ref.watch(_dashboardPeriodStatsProvider);
 
     return SafeArea(
       bottom: false,
@@ -54,10 +73,11 @@ class AdminDashboardTab extends ConsumerWidget {
         onRefresh: () async {
           ref.read(adminServiceProvider).invalidateStatsCache();
           ref.invalidate(adminStatsProvider);
+          ref.invalidate(_dashboardPeriodStatsProvider);
           ref.invalidate(adminTodayStatsProvider);
           try {
             await Future.wait([
-              ref.read(adminStatsProvider.future),
+              ref.read(_dashboardPeriodStatsProvider.future),
               ref.read(adminTodayStatsProvider.future),
             ]);
           } catch (e) {
@@ -83,6 +103,16 @@ class AdminDashboardTab extends ConsumerWidget {
               ),
             ),
 
+            // ── فلتر الفترة الزمنية ──
+            SliverToBoxAdapter(
+              child: _PeriodSelectorBar(
+                selected: period,
+                onSelect: (p) {
+                  ref.read(_dashboardPeriodProvider.notifier).state = p;
+                },
+              ),
+            ),
+
             // ── الإحصائيات الكلية ──
             SliverToBoxAdapter(
               child: statsAsync.when(
@@ -95,8 +125,11 @@ class AdminDashboardTab extends ConsumerWidget {
                     ),
                   ),
                 ),
-                error: (_, __) =>
-                    _ErrorRetry(onRetry: () => ref.invalidate(adminStatsProvider)),
+                error: (_, __) => _ErrorRetry(onRetry: () {
+                  ref.read(adminServiceProvider).invalidateStatsCache();
+                  ref.invalidate(adminStatsProvider);
+                  ref.invalidate(_dashboardPeriodStatsProvider);
+                }),
                 data: (stats) => Column(
                   children: [
                     if (stats.isPartial) ...[
@@ -114,18 +147,26 @@ class AdminDashboardTab extends ConsumerWidget {
                             const Icon(Icons.info_outline_rounded,
                                 color: Colors.orange, size: 20),
                             const SizedBox(width: 10),
-                            const Expanded(
+                            Expanded(
                               child: Text(
                                 'بعض الأرقام غير مكتملة بسبب تعذّر الوصول للسيرفر. اضغط للتحديث.',
                                 style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
-                                    color: Color(0xFF92400E)),
+                                    color: context.isDark
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFF92400E)),
                               ),
                             ),
                             TextButton(
-                              onPressed: () => ref.invalidate(adminStatsProvider),
+                              onPressed: () {
+                                ref
+                                    .read(adminServiceProvider)
+                                    .invalidateStatsCache();
+                                ref.invalidate(adminStatsProvider);
+                                ref.invalidate(_dashboardPeriodStatsProvider);
+                              },
                               child: const Text('تحديث',
                                   style: TextStyle(
                                       fontFamily: 'Cairo',
@@ -136,7 +177,14 @@ class AdminDashboardTab extends ConsumerWidget {
                         ),
                       ),
                     ],
-                    _StatsGrid(stats: stats),
+                    _StatsGrid(
+                      stats: stats,
+                      period: period,
+                      onTapOrders: onNavigateToOrders,
+                      onTapPendingOrders: onNavigateToPendingOrders,
+                      onTapMerchants: onNavigateToMerchants,
+                      onTapReturns: onNavigateToReturns,
+                    ),
                     const SizedBox(height: 12),
                     _OrdersChartCard(stats: stats),
                     _QuickSummary(stats: stats),
@@ -335,17 +383,26 @@ class _TodayLiveCard extends ConsumerWidget {
         final revenue = (today['revenue'] as num?)?.toDouble() ?? 0.0;
         final ordersCount = (today['orders'] as num?)?.toInt() ?? 0;
         final now = DateTime.now();
+        final isDark = context.isDark;
+        final cardBg = isDark
+            ? const Color(0xFF422006).withValues(alpha: 0.45)
+            : const Color(0xFFFFFBEB);
+        final accentText =
+            isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E);
+        final subAccentText =
+            isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+
         return Container(
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFFFFFBEB),
+            color: cardBg,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-                color: const Color(0xFFFCD34D).withValues(alpha: 0.5)),
+                color: const Color(0xFFFCD34D).withValues(alpha: isDark ? 0.3 : 0.5)),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFFCD34D).withValues(alpha: 0.15),
+                color: const Color(0xFFFCD34D).withValues(alpha: isDark ? 0.08 : 0.15),
                 blurRadius: 12,
                 offset: const Offset(0, 4),
               ),
@@ -356,11 +413,11 @@ class _TodayLiveCard extends ConsumerWidget {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFCD34D).withValues(alpha: 0.3),
+                  color: const Color(0xFFFCD34D).withValues(alpha: isDark ? 0.2 : 0.3),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(Icons.wb_sunny_rounded,
-                    color: Color(0xFFD97706), size: 22),
+                child: Icon(Icons.wb_sunny_rounded,
+                    color: subAccentText, size: 22),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -369,19 +426,19 @@ class _TodayLiveCard extends ConsumerWidget {
                   children: [
                     Text(
                       'إيرادات اليوم  •  ${now.day}/${now.month}/${now.year}',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontFamily: 'Cairo',
                           fontSize: 11,
-                          color: Color(0xFFD97706)),
+                          color: subAccentText),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '${revenue.toStringAsFixed(0)} ر.ي',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontFamily: 'Cairo',
                           fontSize: 20,
                           fontWeight: FontWeight.w900,
-                          color: Color(0xFF92400E)),
+                          color: accentText),
                     ),
                   ],
                 ),
@@ -391,18 +448,18 @@ class _TodayLiveCard extends ConsumerWidget {
                 children: [
                   Text(
                     '$ordersCount',
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 22,
                         fontWeight: FontWeight.w900,
-                        color: Color(0xFFD97706)),
+                        color: subAccentText),
                   ),
-                  const Text(
+                  Text(
                     'طلب مُسلَّم',
                     style: TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 11,
-                        color: Color(0xFF92400E)),
+                        color: accentText),
                   ),
                 ],
               ),
@@ -415,12 +472,80 @@ class _TodayLiveCard extends ConsumerWidget {
   }
 }
 
+class _PeriodSelectorBar extends StatelessWidget {
+  final String selected;
+  final ValueChanged<String> onSelect;
+  const _PeriodSelectorBar({required this.selected, required this.onSelect});
+
+  static const _periods = [
+    ('today', 'اليوم'),
+    ('week', 'هذا الأسبوع'),
+    ('month', 'هذا الشهر'),
+    ('all', 'الإجمالي الكلي'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Row(
+        children: _periods.map((item) {
+          final isSel = selected == item.$1;
+          return Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: ChoiceChip(
+              label: Text(
+                item.$2,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: isSel ? Colors.white : context.textSecondary,
+                ),
+              ),
+              selected: isSel,
+              selectedColor: AppColors.primary,
+              backgroundColor: context.bgCard,
+              side: BorderSide(
+                color: isSel ? AppColors.primary : context.borderColor,
+              ),
+              showCheckmark: false,
+              onSelected: (_) => onSelect(item.$1),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
 // ══════════════════════════════════════════════
 // شبكة الإحصائيات
 // ══════════════════════════════════════════════
 class _StatsGrid extends StatelessWidget {
   final AdminStats stats;
-  const _StatsGrid({required this.stats});
+  final String period;
+  final VoidCallback? onTapOrders;
+  final VoidCallback? onTapPendingOrders;
+  final VoidCallback? onTapMerchants;
+  final VoidCallback? onTapReturns;
+
+  const _StatsGrid({
+    required this.stats,
+    this.period = 'all',
+    this.onTapOrders,
+    this.onTapPendingOrders,
+    this.onTapMerchants,
+    this.onTapReturns,
+  });
+
+  String get _sectionTitle => switch (period) {
+        'today' => 'إحصائيات اليوم',
+        'week' => 'إحصائيات هذا الأسبوع',
+        'month' => 'إحصائيات هذا الشهر',
+        _ => 'الإحصائيات الكلية',
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -433,7 +558,7 @@ class _StatsGrid extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
-              'الإحصائيات الكلية',
+              _sectionTitle,
               style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: 14,
@@ -451,6 +576,7 @@ class _StatsGrid extends StatelessWidget {
                 icon: Icons.receipt_long_rounded,
                 color: AppColors.primary,
                 trend: null,
+                onTap: onTapOrders,
                 fillPercent: stats.totalOrders > 0
                     ? (stats.deliveredOrders.clamp(0, stats.totalOrders) /
                         stats.totalOrders)
@@ -464,6 +590,7 @@ class _StatsGrid extends StatelessWidget {
                 value: '${stats.pendingOrders}',
                 icon: Icons.hourglass_top_rounded,
                 color: Colors.orange,
+                onTap: onTapPendingOrders ?? onTapOrders,
                 trend: stats.pendingOrders > 10
                     ? '⚠️ كثيرة'
                     : stats.pendingOrders > 5
@@ -486,6 +613,7 @@ class _StatsGrid extends StatelessWidget {
                 icon: Icons.store_rounded,
                 color: const Color(0xFF3B82F6),
                 trend: null,
+                onTap: onTapMerchants,
                 fillPercent: stats.totalMerchants > 0
                     ? (stats.totalMerchants / (stats.totalMerchants + 10))
                         .clamp(0.0, 1.0)
@@ -515,6 +643,7 @@ class _StatsGrid extends StatelessWidget {
                 icon: Icons.cancel_rounded,
                 color: Colors.red,
                 trend: null,
+                onTap: onTapOrders,
                 fillPercent: stats.totalOrders > 0
                     ? (stats.cancelledOrders / stats.totalOrders)
                         .clamp(0.0, 1.0)
@@ -529,6 +658,7 @@ class _StatsGrid extends StatelessWidget {
                 icon: Icons.assignment_return_rounded,
                 color: Colors.deepOrange,
                 trend: stats.returnedAmount > 0 ? '↩️' : null,
+                onTap: onTapReturns,
                 fillPercent: stats.totalRevenue > 0
                     ? (stats.returnedAmount / stats.totalRevenue)
                         .clamp(0.0, 1.0)
@@ -564,6 +694,7 @@ class _StatCard extends StatelessWidget {
   final Color color;
   final String? trend;
   final double? fillPercent; // 0.0 → 1.0 لرسم المؤشر
+  final VoidCallback? onTap;
 
   const _StatCard({
     required this.title,
@@ -572,81 +703,88 @@ class _StatCard extends StatelessWidget {
     required this.color,
     this.trend,
     this.fillPercent,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: context.bgCard,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: context.borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: color.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, color: color, size: 20),
-              ),
-              if (trend != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(trend!,
-                      style: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 10,
-                          color: Colors.orange)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(value,
-              style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                  color: color)),
-          const SizedBox(height: 3),
-          Text(title,
-              style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 11,
-                  color: context.textSecondary)),
-          // ── Mini Bar ──
-          if (fillPercent != null) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: fillPercent!.clamp(0.0, 1.0),
-                minHeight: 5,
-                backgroundColor: color.withValues(alpha: 0.1),
-                valueColor: AlwaysStoppedAnimation<Color>(color),
-              ),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: context.bgCard,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: context.borderColor),
+          boxShadow: [
+            BoxShadow(
+              color: color.withValues(alpha: 0.08),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
             ),
           ],
-        ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: color, size: 20),
+                ),
+                if (trend != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(trend!,
+                        style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 10,
+                            color: Colors.orange)),
+                  )
+                else if (onTap != null)
+                  Icon(Icons.arrow_back_ios_new_rounded,
+                      size: 12, color: context.textHint),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(value,
+                style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: color)),
+            const SizedBox(height: 3),
+            Text(title,
+                style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    color: context.textSecondary)),
+            // ── Mini Bar ──
+            if (fillPercent != null) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: fillPercent!.clamp(0.0, 1.0),
+                  minHeight: 5,
+                  backgroundColor: color.withValues(alpha: 0.1),
+                  valueColor: AlwaysStoppedAnimation<Color>(color),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -1094,7 +1232,9 @@ class _QuickActions extends StatelessWidget {
                   label: 'تحديث',
                   color: AppColors.primary,
                   onTap: () {
+                    ref.read(adminServiceProvider).invalidateStatsCache();
                     ref.invalidate(adminStatsProvider);
+                    ref.invalidate(_dashboardPeriodStatsProvider);
                     ref.invalidate(adminTodayStatsProvider);
                   },
                 ),
@@ -1203,8 +1343,10 @@ class _SummaryRow extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Text(label,
-            style: const TextStyle(
-                fontFamily: 'Cairo', fontSize: 13, color: Color(0xFF666666))),
+            style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 13,
+                color: context.textSecondary)),
         const Spacer(),
         Text(value,
             style: TextStyle(
@@ -1337,10 +1479,10 @@ class _OrdersChartCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     bar.label,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 11,
-                      color: Color(0xFF888888),
+                      color: context.textSecondary,
                     ),
                   ),
                 ],
@@ -1350,21 +1492,21 @@ class _OrdersChartCard extends StatelessWidget {
           const SizedBox(height: 12),
           Container(
             height: 1,
-            color: const Color(0xFFEEEEEE),
+            color: context.borderColor,
           ),
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.info_outline_rounded,
-                  size: 13, color: Color(0xFFAAAAAA)),
+              Icon(Icons.info_outline_rounded,
+                  size: 13, color: context.textHint),
               const SizedBox(width: 4),
               Text(
                 'إجمالي ${stats.totalOrders} طلب',
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: 12,
-                  color: Color(0xFFAAAAAA),
+                  color: context.textSecondary,
                 ),
               ),
             ],

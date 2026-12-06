@@ -1,14 +1,17 @@
-import 'package:wissal/core/utils/arabic_normalizer.dart';
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
+import 'package:wissal/core/utils/arabic_normalizer.dart';
+import 'package:wissal/core/widgets/app_map.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_text_styles.dart';
 import '../../services/admin_service.dart';
-import 'package:flutter/foundation.dart';
-import 'package:wissal/core/widgets/app_map.dart';
-import 'dart:async';
+import '../../widgets/orders/order_detail_sheet.dart';
+import '../../widgets/orders/order_widgets.dart';
 
 // ══════════════════════════════════════════
 // Providers
@@ -120,6 +123,10 @@ final _merchantsProvider = StateNotifierProvider.autoDispose<
     MerchantsPaginationNotifier, AsyncValue<List<Map<String, dynamic>>>>((ref) {
   return MerchantsPaginationNotifier(ref);
 });
+final _staffUsersProvider =
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
+  return ref.read(adminServiceProvider).getStaffUsers();
+});
 final _merchantStatsProvider = FutureProvider.autoDispose
     .family<Map<String, dynamic>, String>((ref, merchantId) {
   return ref.read(adminServiceProvider).getMerchantStats(merchantId);
@@ -140,6 +147,7 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
   _Filter _filter = _Filter.all;
+  int _segment = 0; // 0: التجار، 1: السائقون والفريق
   Timer? _searchDebounce;
 
   @override
@@ -149,24 +157,46 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
     super.dispose();
   }
 
+  void _refreshCurrent() {
+    if (_segment == 0) {
+      ref
+          .read(_merchantsProvider.notifier)
+          .loadInitial(query: _search, filter: _filter);
+    } else {
+      ref.invalidate(_staffUsersProvider);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final merchantsAsync = ref.watch(_merchantsProvider);
+    final staffAsync = ref.watch(_staffUsersProvider);
 
     return SafeArea(
       child: Column(
         children: [
           _buildHeader(),
+          _buildSegmentToggle(),
           _buildSearchBar(),
           _buildFilterChips(),
           Expanded(
-            child: merchantsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              ),
-              error: (_, __) => _buildError(),
-              data: (merchants) => _buildList(merchants),
-            ),
+            child: _segment == 0
+                ? merchantsAsync.when(
+                    loading: () => const Center(
+                      child:
+                          CircularProgressIndicator(color: AppColors.primary),
+                    ),
+                    error: (_, __) => _buildError(),
+                    data: (merchants) => _buildList(merchants),
+                  )
+                : staffAsync.when(
+                    loading: () => const Center(
+                      child:
+                          CircularProgressIndicator(color: AppColors.primary),
+                    ),
+                    error: (_, __) => _buildError(),
+                    data: (staff) => _buildStaffList(staff),
+                  ),
           ),
         ],
       ),
@@ -176,26 +206,52 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
   // ── الرأس ──
   Widget _buildHeader() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
+      padding: const EdgeInsets.fromLTRB(20, 16, 16, 4),
       child: Row(
         children: [
           Expanded(
             child: Text(
-              'إدارة التجار',
+              _segment == 0 ? 'إدارة التجار' : 'السائقون والفريق',
               style: AppTextStyles.headlineMedium.copyWith(
                 fontWeight: FontWeight.w800,
-                color: const Color(0xFF1A1A2E),
+                color: context.textPrimary,
               ),
             ),
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: AppColors.primary),
-            onPressed: () => ref
-                .read(_merchantsProvider.notifier)
-                .loadInitial(query: _search, filter: _filter),
+            onPressed: _refreshCurrent,
             tooltip: 'تحديث',
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSegmentToggle() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: context.bgCard,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: context.borderColor),
+        ),
+        child: Row(
+          children: [
+            _SegmentTabBtn(
+              label: 'التجار 🏪',
+              selected: _segment == 0,
+              onTap: () => setState(() => _segment = 0),
+            ),
+            _SegmentTabBtn(
+              label: 'السائقون والفريق 🚚',
+              selected: _segment == 1,
+              onTap: () => setState(() => _segment = 1),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -210,18 +266,20 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
           setState(() => _search = v);
           _searchDebounce?.cancel();
           _searchDebounce = Timer(const Duration(milliseconds: 300), () {
-            if (!mounted) return;
+            if (!mounted || _segment != 0) return;
             ref
                 .read(_merchantsProvider.notifier)
                 .loadInitial(query: _search, filter: _filter);
           });
         },
         decoration: InputDecoration(
-          hintText: 'بحث بالاسم، البقالة، أو الهاتف...',
-          hintStyle: const TextStyle(
-              fontFamily: 'Cairo', color: Color(0xFFAAAAAA), fontSize: 13),
+          hintText: _segment == 0
+              ? 'بحث بالاسم، البقالة، أو الهاتف...'
+              : 'بحث باسم السائق أو العضو أو الهاتف...',
+          hintStyle: TextStyle(
+              fontFamily: 'Cairo', color: context.textHint, fontSize: 13),
           prefixIcon:
-              const Icon(Icons.search_rounded, color: Colors.grey, size: 20),
+              Icon(Icons.search_rounded, color: context.textHint, size: 20),
           suffixIcon: _searchCtrl.text.isNotEmpty
               ? GestureDetector(
                   onTap: () {
@@ -229,27 +287,29 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
                     _searchCtrl.clear();
                     FocusScope.of(context).unfocus();
                     setState(() => _search = '');
-                    ref
-                        .read(_merchantsProvider.notifier)
-                        .loadInitial(query: '', filter: _filter);
+                    if (_segment == 0) {
+                      ref
+                          .read(_merchantsProvider.notifier)
+                          .loadInitial(query: '', filter: _filter);
+                    }
                   },
-                  child: const Icon(Icons.close_rounded,
-                      size: 18, color: Colors.grey))
+                  child: Icon(Icons.close_rounded,
+                      size: 18, color: context.textHint))
               : null,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: context.bgCard,
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide.none,
+            borderSide: BorderSide(color: context.borderColor),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide(
-                color: Colors.grey.withValues(alpha: 0.15), width: 1),
+            borderSide: BorderSide(color: context.borderColor, width: 1),
           ),
         ),
-        style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+        style: TextStyle(
+            fontFamily: 'Cairo', fontSize: 13, color: context.textPrimary),
       ),
     );
   }
@@ -257,9 +317,11 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
   void _selectFilter(_Filter next) {
     if (_filter == next) return;
     setState(() => _filter = next);
-    ref
-        .read(_merchantsProvider.notifier)
-        .loadInitial(query: _search, filter: next);
+    if (_segment == 0) {
+      ref
+          .read(_merchantsProvider.notifier)
+          .loadInitial(query: _search, filter: next);
+    }
   }
 
   Widget _buildFilterChips() {
@@ -294,6 +356,57 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
               onTap: () => _selectFilter(_Filter.banned)),
         ],
       ),
+    );
+  }
+
+  Widget _buildStaffList(List<Map<String, dynamic>> staff) {
+    final filtered = _applyFilters(staff);
+    if (staff.isEmpty) {
+      return _buildEmpty(
+          'لا يوجد سائقون أو أعضاء فريق مسجلون', Icons.badge_outlined);
+    }
+    if (filtered.isEmpty) {
+      return _buildEmpty('لا توجد نتائج مطابقة للبحث', Icons.search_off_rounded);
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.indigo.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                'عرض ${filtered.length} عضو / سائق',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.indigo,
+                ),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: () async => ref.invalidate(_staffUsersProvider),
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              itemCount: filtered.length,
+              itemBuilder: (_, i) => _MerchantCard(
+                merchant: filtered[i],
+                onTap: () => _showMerchantDetails(context, ref, filtered[i]),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -421,13 +534,17 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.error_outline_rounded, size: 56, color: Colors.grey[300]),
+          Icon(Icons.error_outline_rounded, size: 56, color: context.textHint),
           const SizedBox(height: 12),
-          Text('فشل تحميل التجار',
-              style: TextStyle(fontFamily: 'Cairo', color: Colors.grey[500])),
+          Text(
+              _segment == 0
+                  ? 'فشل تحميل التجار'
+                  : 'فشل تحميل السائقين والفريق',
+              style:
+                  TextStyle(fontFamily: 'Cairo', color: context.textSecondary)),
           const SizedBox(height: 12),
           TextButton(
-            onPressed: () => ref.invalidate(_merchantsProvider),
+            onPressed: _refreshCurrent,
             child: const Text('إعادة المحاولة',
                 style:
                     TextStyle(fontFamily: 'Cairo', color: AppColors.primary)),
@@ -442,10 +559,11 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 64, color: Colors.grey[300]),
+          Icon(icon, size: 64, color: context.textHint),
           const SizedBox(height: 12),
           Text(msg,
-              style: TextStyle(fontFamily: 'Cairo', color: Colors.grey[500])),
+              style:
+                  TextStyle(fontFamily: 'Cairo', color: context.textSecondary)),
         ],
       ),
     );
@@ -462,9 +580,52 @@ class _AdminMerchantsTabState extends ConsumerState<AdminMerchantsTab> {
       backgroundColor: Colors.transparent,
       builder: (_) => _MerchantDetailsSheet(
         merchant: merchant,
-        onRefresh: () => ref
-            .read(_merchantsProvider.notifier)
-            .loadInitial(query: _search, filter: _filter),
+        onRefresh: () {
+          ref
+              .read(_merchantsProvider.notifier)
+              .loadInitial(query: _search, filter: _filter);
+          ref.invalidate(_staffUsersProvider);
+        },
+      ),
+    );
+  }
+}
+
+class _SegmentTabBtn extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _SegmentTabBtn({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppColors.primary.withValues(alpha: 0.14)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              color: selected ? AppColors.primary : context.textSecondary,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -509,10 +670,10 @@ class _FilterChip extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? color : Colors.white,
+          color: selected ? color : context.bgCard,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-              color: selected ? color : Colors.grey.withValues(alpha: 0.2)),
+              color: selected ? color : context.borderColor),
         ),
         child: Text(
           label,
@@ -520,7 +681,7 @@ class _FilterChip extends StatelessWidget {
             fontFamily: 'Cairo',
             fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : Colors.grey[600],
+            color: selected ? Colors.white : context.textSecondary,
           ),
         ),
       ),
@@ -541,10 +702,14 @@ class _MerchantCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isBanned = merchant['is_banned'] as bool? ?? false;
     final isActive = merchant['is_active'] as bool? ?? false;
+    final role = merchant['role']?.toString() ?? 'merchant';
     final name = merchant['full_name'] ?? 'بدون اسم';
     final store = merchant['store_name'] as String? ?? '';
     final phone =
         (merchant['phone_number'] as String? ?? '').replaceFirst('+967', '0');
+    final activeLoad = (merchant['active_orders_count'] as int?) ?? 0;
+    final allowCredit = merchant['allow_credit'] == true;
+    final creditLimit = (merchant['credit_limit'] as num?)?.toDouble() ?? 0.0;
 
     final lat = (merchant['latitude'] as num?)?.toDouble();
     final lng = (merchant['longitude'] as num?)?.toDouble();
@@ -565,20 +730,25 @@ class _MerchantCard extends StatelessWidget {
         : isActive
             ? Icons.check_circle_rounded
             : Icons.pause_circle_rounded;
+    final IconData roleAvatarIcon = switch (role) {
+      'driver' => Icons.local_shipping_rounded,
+      'admin' || 'super_admin' => Icons.admin_panel_settings_rounded,
+      _ => Icons.store_rounded,
+    };
 
     return GestureDetector(
       onTap: onTap,
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.bgCard,
           borderRadius: BorderRadius.circular(18),
           border: isBanned
               ? Border.all(color: Colors.red.withValues(alpha: 0.3), width: 1.5)
-              : null,
+              : Border.all(color: context.borderColor),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
+              color: context.shadowColor,
               blurRadius: 12,
               offset: const Offset(0, 4),
             ),
@@ -596,7 +766,7 @@ class _MerchantCard extends StatelessWidget {
                   color: statusColor.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.store_rounded, color: statusColor, size: 26),
+                child: Icon(roleAvatarIcon, color: statusColor, size: 26),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -605,11 +775,11 @@ class _MerchantCard extends StatelessWidget {
                   children: [
                     Text(
                       store.isNotEmpty ? store : name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.w800,
                         fontSize: 14.5,
-                        color: Color(0xFF1A1A2E),
+                        color: context.textPrimary,
                       ),
                     ),
                     if (store.isNotEmpty)
@@ -618,19 +788,19 @@ class _MerchantCard extends StatelessWidget {
                         style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 12,
-                            color: Colors.grey[500]),
+                            color: context.textSecondary),
                       ),
                     Row(
                       children: [
                         Icon(Icons.phone_outlined,
-                            size: 12, color: Colors.grey[400]),
+                            size: 12, color: context.textHint),
                         const SizedBox(width: 4),
                         Text(
                           phone,
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 12,
-                              color: Colors.grey[500]),
+                              color: context.textSecondary),
                         ),
                       ],
                     ),
@@ -638,17 +808,53 @@ class _MerchantCard extends StatelessWidget {
                       Row(
                         children: [
                           Icon(Icons.location_on_outlined,
-                              size: 12, color: Colors.grey[400]),
+                              size: 12, color: context.textHint),
                           const SizedBox(width: 4),
                           Text(
                             '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}',
                             style: TextStyle(
                                 fontFamily: 'Cairo',
                                 fontSize: 11,
-                                color: Colors.grey[400]),
+                                color: context.textHint),
                           ),
                         ],
                       ),
+                    if (role == 'driver') ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        activeLoad > 0
+                            ? '🚚 $activeLoad طلب قيد التوصيل حالياً'
+                            : '🚚 سائق توصيل • متفرغ',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.indigo,
+                        ),
+                      ),
+                    ] else if (role == 'merchant' && allowCredit) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '💳 آجل مفعّل (سقف: ${creditLimit.toStringAsFixed(0)} ر.ي)',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0284C7),
+                        ),
+                      ),
+                    ] else if (role != 'merchant') ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '👑 صلاحية: $role',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF6A1B9A),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -777,9 +983,9 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
       maxChildSize: 0.95,
       minChildSize: 0.5,
       builder: (_, controller) => Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFFF8F9FA),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        decoration: BoxDecoration(
+          color: context.bgPage,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         ),
         child: Column(
           children: [
@@ -789,7 +995,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
               height: 4,
               margin: const EdgeInsets.only(top: 12, bottom: 0),
               decoration: BoxDecoration(
-                color: Colors.grey[300],
+                color: context.borderColor,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -802,6 +1008,11 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                   // ── بطاقة هوية التاجر ──
                   _buildIdentityCard(name, store, phone, isActive, isBanned,
                       lat, lng, createdAt),
+
+                  if ((m['role']?.toString() ?? 'merchant') == 'merchant') ...[
+                    const SizedBox(height: 12),
+                    _buildCreditLimitCard(),
+                  ],
 
                   const SizedBox(height: 12),
 
@@ -851,15 +1062,22 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
         : isActive
             ? 'مفعّل'
             : 'معطّل';
+    final role = widget.merchant['role']?.toString() ?? 'merchant';
+    final roleIcon = switch (role) {
+      'driver' => Icons.local_shipping_rounded,
+      'admin' || 'super_admin' => Icons.admin_panel_settings_rounded,
+      _ => Icons.store_rounded,
+    };
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: context.borderColor),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: context.shadowColor,
               blurRadius: 10,
               offset: const Offset(0, 3)),
         ],
@@ -876,7 +1094,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                   color: statusColor.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.store_rounded, color: statusColor, size: 30),
+                child: Icon(roleIcon, color: statusColor, size: 30),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -885,11 +1103,11 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                   children: [
                     Text(
                       store.isNotEmpty ? store : name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF1A1A2E),
+                        color: context.textPrimary,
                       ),
                     ),
                     if (store.isNotEmpty)
@@ -897,7 +1115,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 13,
-                              color: Colors.grey[500])),
+                              color: context.textSecondary)),
                   ],
                 ),
               ),
@@ -921,12 +1139,45 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
             ],
           ),
           const SizedBox(height: 16),
-          const Divider(height: 1),
+          Divider(height: 1, color: context.borderColor),
           const SizedBox(height: 14),
 
-          // التفاصيل
-          _InfoRow(
-              icon: Icons.phone_rounded, label: 'رقم الهاتف', value: phone),
+          // التفاصيل + أزرار التواصل المباشر
+          Row(
+            children: [
+              Expanded(
+                child: _InfoRow(
+                  icon: Icons.phone_rounded,
+                  label: 'رقم الهاتف',
+                  value: phone.isNotEmpty ? phone : '—',
+                ),
+              ),
+              if (phone.isNotEmpty) ...[
+                IconButton(
+                  tooltip: 'اتصال',
+                  icon: const Icon(Icons.call_rounded,
+                      color: AppColors.primary, size: 20),
+                  onPressed: () => AdminContactActions.call(context, phone),
+                ),
+                IconButton(
+                  tooltip: 'واتساب',
+                  icon: const Icon(Icons.chat_rounded,
+                      color: Color(0xFF16A34A), size: 20),
+                  onPressed: () => AdminContactActions.whatsApp(
+                    context,
+                    phone,
+                    message: 'السلام عليكم، إدارة تطبيق وصًال',
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'نسخ',
+                  icon: Icon(Icons.copy_rounded,
+                      color: context.textSecondary, size: 18),
+                  onPressed: () => AdminContactActions.copy(context, phone),
+                ),
+              ],
+            ],
+          ),
           if (lat != null && lng != null) ...[
             const SizedBox(height: 8),
             GestureDetector(
@@ -949,11 +1200,11 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('الموقع الجغرافي',
+                          Text('الموقع الجغرافي',
                               style: TextStyle(
                                   fontFamily: 'Cairo',
                                   fontSize: 10,
-                                  color: Colors.grey)),
+                                  color: context.textSecondary)),
                           Text(
                             '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
                             style: const TextStyle(
@@ -984,15 +1235,116 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
               ),
             ),
           ],
-          if (createdAt != null)
+          if (createdAt != null) ...[
+            const SizedBox(height: 10),
             _InfoRow(
               icon: Icons.calendar_today_rounded,
               label: 'تاريخ التسجيل',
               value: '${createdAt.day}/${createdAt.month}/${createdAt.year}',
             ),
+          ],
         ],
       ),
     );
+  }
+
+  Widget _buildCreditLimitCard() {
+    final allowCredit = widget.merchant['allow_credit'] == true;
+    final limit = (widget.merchant['credit_limit'] as num?)?.toDouble() ?? 0.0;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.bgCard,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: context.borderColor),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: (allowCredit ? const Color(0xFF0284C7) : Colors.grey)
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              Icons.credit_score_rounded,
+              color: allowCredit ? const Color(0xFF0284C7) : context.textHint,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'صلاحية الدفع الآجل وسقف الدين',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: context.textPrimary,
+                  ),
+                ),
+                Text(
+                  allowCredit
+                      ? 'مفعّل • الحد الأقصى: ${limit.toStringAsFixed(0)} ر.ي'
+                      : 'مغلق (الدفع النقدي / التحويل فقط)',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: allowCredit
+                        ? const Color(0xFF0284C7)
+                        : context.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () => _showCreditLimitDialog(allowCredit, limit),
+            child: const Text('تعديل',
+                style: TextStyle(
+                    fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showCreditLimitDialog(
+      bool currentAllow, double currentLimit) async {
+    final res = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _CreditLimitDialog(
+        initialAllow: currentAllow,
+        initialLimit: currentLimit,
+      ),
+    );
+    if (res == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final newAllow = res['allow'] as bool;
+    final newLimit = res['limit'] as double;
+    try {
+      await ref.read(adminServiceProvider).setMerchantCreditLimit(
+            widget.merchant['id'].toString(),
+            allowCredit: newAllow,
+            creditLimit: newLimit,
+          );
+      if (mounted) {
+        setState(() {
+          widget.merchant['allow_credit'] = newAllow;
+          widget.merchant['credit_limit'] = newLimit;
+        });
+        widget.onRefresh();
+        _showSnackSafe(messenger, '✅ تم تحديث سقف الآجل بنجاح',
+            AppColors.primary);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnackSafe(messenger, '❌ $e', Colors.red);
+      }
+    }
   }
 
 // بطاقة الإحصائيات
@@ -1001,11 +1353,12 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: context.borderColor),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: context.shadowColor,
               blurRadius: 10,
               offset: const Offset(0, 3)),
         ],
@@ -1013,13 +1366,13 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'إحصائيات التاجر',
             style: TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.w800,
               fontSize: 15,
-              color: Color(0xFF1A1A2E),
+              color: context.textPrimary,
             ),
           ),
           const SizedBox(height: 14),
@@ -1108,11 +1461,12 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: context.borderColor),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: context.shadowColor,
               blurRadius: 10,
               offset: const Offset(0, 3)),
         ],
@@ -1120,13 +1474,13 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'آخر الطلبات',
             style: TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.w800,
               fontSize: 15,
-              color: Color(0xFF1A1A2E),
+              color: context.textPrimary,
             ),
           ),
           const SizedBox(height: 12),
@@ -1146,10 +1500,38 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
               if (orders.isEmpty) {
                 return Text('لا توجد طلبات بعد',
                     style: TextStyle(
-                        fontFamily: 'Cairo', color: Colors.grey[400]));
+                        fontFamily: 'Cairo', color: context.textHint));
               }
               return Column(
-                children: orders.map((o) => _OrderRow(order: o)).toList(),
+                children: orders
+                    .map((o) => _OrderRow(
+                          order: o,
+                          onTap: () async {
+                            final orderId = o['id']?.toString() ?? '';
+                            if (orderId.isEmpty) return;
+                            final full = await ref
+                                .read(adminServiceProvider)
+                                .getOrderById(orderId);
+                            if (!mounted || full == null) return;
+                            await showModalBottomSheet(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => OrderDetailSheet(
+                                order: full,
+                                onStatusChanged: () {
+                                  setState(() {
+                                    _merchantOrdersFuture = ref
+                                        .read(adminServiceProvider)
+                                        .getMerchantOrders(
+                                            widget.merchant['id'].toString());
+                                  });
+                                },
+                              ),
+                            );
+                          },
+                        ))
+                    .toList(),
               );
             },
           ),
@@ -1279,16 +1661,21 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: ctx.bgCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
+        title: Text(
           '⚠️ تأكيد الحظر',
           style: TextStyle(
-              fontFamily: 'Cairo', fontWeight: FontWeight.w800, fontSize: 16),
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
+              color: ctx.textPrimary),
           textAlign: TextAlign.right,
         ),
         content: Text(
           'هل أنت متأكد من حظر "$name" نهائياً من التطبيق؟\n\nلن يتمكن من الدخول بعد ذلك.',
-          style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+          style: TextStyle(
+              fontFamily: 'Cairo', fontSize: 13, color: ctx.textSecondary),
           textAlign: TextAlign.right,
         ),
         actions: [
@@ -1324,16 +1711,21 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: ctx.bgCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
+        title: Text(
           'رفع الحظر',
           style: TextStyle(
-              fontFamily: 'Cairo', fontWeight: FontWeight.w800, fontSize: 16),
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
+              color: ctx.textPrimary),
           textAlign: TextAlign.right,
         ),
         content: Text(
           'هل تريد رفع الحظر عن "$name" وإعادة تفعيل حسابه؟',
-          style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+          style: TextStyle(
+              fontFamily: 'Cairo', fontSize: 13, color: ctx.textSecondary),
           textAlign: TextAlign.right,
         ),
         actions: [
@@ -1410,9 +1802,9 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 36),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        decoration: BoxDecoration(
+          color: ctx.bgCard,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1421,23 +1813,23 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: ctx.borderColor,
                   borderRadius: BorderRadius.circular(2)),
             ),
             const SizedBox(height: 18),
-            const Text(
+            Text(
               'تغيير دور المستخدم',
               style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: 18,
                   fontWeight: FontWeight.w900,
-                  color: Color(0xFF1A1A2E)),
+                  color: ctx.textPrimary),
             ),
             const SizedBox(height: 6),
             Text(
               widget.merchant['full_name'] ?? '',
-              style: const TextStyle(
-                  fontFamily: 'Cairo', fontSize: 13, color: Colors.grey),
+              style: TextStyle(
+                  fontFamily: 'Cairo', fontSize: 13, color: ctx.textSecondary),
             ),
             const SizedBox(height: 20),
             ...roles.map((r) {
@@ -1456,10 +1848,10 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                   decoration: BoxDecoration(
                     color: isSelected
                         ? color.withValues(alpha: 0.1)
-                        : Colors.grey[50],
+                        : ctx.bgInput,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isSelected ? color : Colors.grey[200]!,
+                      color: isSelected ? color : ctx.borderColor,
                       width: isSelected ? 2 : 1,
                     ),
                   ),
@@ -1472,9 +1864,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
                               fontWeight: isSelected
                                   ? FontWeight.w800
                                   : FontWeight.w600,
-                              color: isSelected
-                                  ? color
-                                  : const Color(0xFF1A1A2E))),
+                              color: isSelected ? color : ctx.textPrimary)),
                       const Spacer(),
                       if (isSelected)
                         Icon(Icons.check_circle_rounded,
@@ -1592,11 +1982,11 @@ class _InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF1A1A2E),
+                color: context.textPrimary,
               ),
             ),
           ),
@@ -1654,7 +2044,8 @@ class _BigStatCard extends StatelessWidget {
 
 class _OrderRow extends StatelessWidget {
   final Map<String, dynamic> order;
-  const _OrderRow({required this.order});
+  final VoidCallback? onTap;
+  const _OrderRow({required this.order, this.onTap});
 
   String _statusLabel(String s) => switch (s) {
         'pending' => 'معلق',
@@ -1683,7 +2074,11 @@ class _OrderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = order['status'] as String? ?? '';
-    final total = (order['total'] as num?)?.toStringAsFixed(0) ?? '0';
+    final total = (order['total'] as num?)?.toStringAsFixed(0) ??
+        (order['total_amount'] as num?)?.toStringAsFixed(0) ??
+        '0';
+    final orderNumber =
+        (order['order_number'] ?? order['invoice_number'])?.toString() ?? '';
     final color = _statusColor(status);
 
     final rawDate = order['created_at'];
@@ -1691,48 +2086,67 @@ class _OrderRow extends StatelessWidget {
         ? rawDate.toDate()
         : DateTime.tryParse(rawDate?.toString() ?? '');
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFB),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.2), width: 1),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              _statusLabel(status),
-              style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: context.bgInput,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.25), width: 1),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
-          ),
-          Text(
-            (order['is_returned'] == true || status == 'returned')
-                ? '-$total ر.ي'
-                : '$total ر.ي',
-            style: TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-          if (date != null) ...[
             const SizedBox(width: 10),
-            Text(
-              '${date.day}/${date.month}/${date.year}',
-              style: TextStyle(
-                  fontFamily: 'Cairo', fontSize: 11, color: Colors.grey[400]),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    orderNumber.isNotEmpty
+                        ? '#$orderNumber • ${_statusLabel(status)}'
+                        : _statusLabel(status),
+                    style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: context.textPrimary),
+                  ),
+                  if (date != null)
+                    Text(
+                      '${date.day}/${date.month}/${date.year}',
+                      style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 10.5,
+                          color: context.textSecondary),
+                    ),
+                ],
+              ),
             ),
+            Text(
+              (order['is_returned'] == true || status == 'returned')
+                  ? '-$total ر.ي'
+                  : '$total ر.ي',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_left_rounded,
+                  size: 16, color: context.textHint),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1795,7 +2209,7 @@ class _LoadingCard extends StatelessWidget {
     return Container(
       height: 80,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(20),
       ),
       child: const Center(
@@ -1824,9 +2238,9 @@ class _MerchantMapSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: MediaQuery.of(context).size.height * 0.82,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(
+      decoration: BoxDecoration(
+        color: context.bgCard,
+        borderRadius: const BorderRadius.vertical(
           top: Radius.circular(28),
         ),
       ),
@@ -1844,10 +2258,11 @@ class _MerchantMapSheet extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'موقع $merchantName',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
+                      color: context.textPrimary,
                     ),
                   ),
                 ),
@@ -1866,13 +2281,131 @@ class _MerchantMapSheet extends StatelessWidget {
               title: 'موقع التاجر',
               markerLabel: merchantName,
               allowPick: false,
-              showSearch: true,
+              showSearch: false,
               showCurrentLocation: true,
               style: AppMapStyle.terrain,
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _CreditLimitDialog extends StatefulWidget {
+  final bool initialAllow;
+  final double initialLimit;
+  const _CreditLimitDialog({
+    required this.initialAllow,
+    required this.initialLimit,
+  });
+
+  @override
+  State<_CreditLimitDialog> createState() => _CreditLimitDialogState();
+}
+
+class _CreditLimitDialogState extends State<_CreditLimitDialog> {
+  late bool _allow;
+  late final TextEditingController _limitCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _allow = widget.initialAllow;
+    _limitCtrl = TextEditingController(
+      text: widget.initialLimit > 0
+          ? widget.initialLimit.toStringAsFixed(0)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _limitCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: context.bgCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(
+        'سقف الدفع الآجل للتاجر',
+        style: TextStyle(
+          fontFamily: 'Cairo',
+          fontWeight: FontWeight.w800,
+          fontSize: 16,
+          color: context.textPrimary,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'السماح بالطلب الآجل',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.w700,
+                fontSize: 13.5,
+                color: context.textPrimary,
+              ),
+            ),
+            value: _allow,
+            activeThumbColor: AppColors.primary,
+            onChanged: (v) => setState(() => _allow = v),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _limitCtrl,
+            enabled: _allow,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: TextStyle(fontFamily: 'Cairo', color: context.textPrimary),
+            decoration: InputDecoration(
+              labelText: 'الحد الأقصى للدين (ر.ي)',
+              hintText: 'مثال: 500000',
+              labelStyle: TextStyle(
+                  fontFamily: 'Cairo', color: context.textSecondary),
+              filled: true,
+              fillColor: context.bgInput,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: context.borderColor),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('إلغاء',
+              style: TextStyle(
+                  fontFamily: 'Cairo', color: context.textSecondary)),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final parsed =
+                double.tryParse(_limitCtrl.text.trim().replaceAll(',', '')) ??
+                    0.0;
+            Navigator.pop(context, {
+              'allow': _allow,
+              'limit': _allow ? parsed.clamp(0.0, 999999999.0) : 0.0,
+            });
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          child: const Text('حفظ',
+              style: TextStyle(
+                  fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+        ),
+      ],
     );
   }
 }
@@ -1913,11 +2446,15 @@ class _MerchantNotificationDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      backgroundColor: context.bgCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Text(
+      title: Text(
         'إرسال إشعار للتاجر',
         style: TextStyle(
-            fontFamily: 'Cairo', fontWeight: FontWeight.w800, fontSize: 16),
+            fontFamily: 'Cairo',
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+            color: context.textPrimary),
         textAlign: TextAlign.right,
       ),
       content: Column(
@@ -1928,13 +2465,15 @@ class _MerchantNotificationDialogState
             textDirection: TextDirection.rtl,
             decoration: InputDecoration(
               hintText: 'عنوان الإشعار',
+              hintStyle:
+                  TextStyle(fontFamily: 'Cairo', color: context.textHint),
               filled: true,
-              fillColor: const Color(0xFFF5F5F5),
+              fillColor: context.bgInput,
               border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none),
+                  borderSide: BorderSide(color: context.borderColor)),
             ),
-            style: const TextStyle(fontFamily: 'Cairo'),
+            style: TextStyle(fontFamily: 'Cairo', color: context.textPrimary),
           ),
           const SizedBox(height: 10),
           TextField(
@@ -1943,21 +2482,24 @@ class _MerchantNotificationDialogState
             maxLines: 3,
             decoration: InputDecoration(
               hintText: 'نص الرسالة',
+              hintStyle:
+                  TextStyle(fontFamily: 'Cairo', color: context.textHint),
               filled: true,
-              fillColor: const Color(0xFFF5F5F5),
+              fillColor: context.bgInput,
               border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none),
+                  borderSide: BorderSide(color: context.borderColor)),
             ),
-            style: const TextStyle(fontFamily: 'Cairo'),
+            style: TextStyle(fontFamily: 'Cairo', color: context.textPrimary),
           ),
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('إلغاء',
-              style: TextStyle(fontFamily: 'Cairo', color: Colors.grey)),
+          child: Text('إلغاء',
+              style:
+                  TextStyle(fontFamily: 'Cairo', color: context.textSecondary)),
         ),
         ElevatedButton(
           onPressed: () {

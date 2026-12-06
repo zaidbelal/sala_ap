@@ -455,7 +455,10 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      priceCtrl.dispose();
+    });
   }
 
   /// تأكيد وترحيل القيد للدفتر سحابياً
@@ -517,9 +520,16 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
       }
     } catch (e) {
       if (mounted) {
+        final err = e.toString().toLowerCase();
+        final msg = (err.contains('network') ||
+                err.contains('timeout') ||
+                err.contains('socket') ||
+                err.contains('unavailable'))
+            ? 'تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مجدداً'
+            : 'تعذر حفظ القيد في السيرفر حالياً، يرجى المحاولة مجدداً';
         setState(() {
           _isLoading = false;
-          _errorMessage = 'حدث خطأ أثناء حفظ القيد في السيرفر: $e';
+          _errorMessage = msg;
         });
       }
     }

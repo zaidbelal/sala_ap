@@ -242,8 +242,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         color: context.bgPage,
                         borderRadius: AppRadius.mdAll,
                       ),
-                      child:
-                          const Icon(Icons.arrow_forward_ios_rounded, size: 18),
+                      child: Icon(Icons.arrow_back_ios_new_rounded,
+                          size: 18, color: context.textPrimary),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -408,7 +408,9 @@ class _ReturnSummaryBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF7ED),
+        color: context.isDark
+            ? const Color(0xFFEA580C).withValues(alpha: 0.14)
+            : const Color(0xFFFFF7ED),
         borderRadius: BorderRadius.circular(12),
         border:
             Border.all(color: const Color(0xFFEA580C).withValues(alpha: 0.25)),
@@ -1021,7 +1023,14 @@ class _ReturnSheetState extends State<_ReturnSheet> {
     } catch (e) {
       if (mounted) {
         setState(() => _loading = false);
-        _snack('فشل الإرسال: $e', Colors.red);
+        final err = e.toString().toLowerCase();
+        final msg = (err.contains('network') ||
+                err.contains('timeout') ||
+                err.contains('socket') ||
+                err.contains('unavailable'))
+            ? 'تعذر الاتصال بالخادم، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى'
+            : 'تعذر إرسال طلب الإرجاع حالياً، يرجى المحاولة مرة أخرى';
+        _snack(msg, Colors.red);
       }
     }
   }

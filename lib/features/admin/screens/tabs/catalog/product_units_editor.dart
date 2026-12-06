@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import 'package:wissal/core/constants/app_colors.dart';
 import 'package:wissal/core/models/product_unit.dart';
 import 'package:image_picker/image_picker.dart';
@@ -154,13 +155,13 @@ class _ProductUnitsEditorState extends State<ProductUnitsEditor> {
         // ── العنوان + زر الإضافة ──
         Row(
           children: [
-            const Text(
+            Text(
               'كميات إضافية (اختياري)',
               style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF444444),
+                color: context.textPrimary,
               ),
             ),
             const Spacer(),
@@ -190,14 +191,16 @@ class _ProductUnitsEditorState extends State<ProductUnitsEditor> {
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Colors.grey[50],
+              color: context.bgInput,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.grey[200]!),
+              border: Border.all(color: context.borderColor),
             ),
-            child: const Text(
+            child: Text(
               'لا توجد كميات إضافية — المنتج سيُباع بالسعر الافتراضي فقط',
               style: TextStyle(
-                  fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
+                  fontFamily: 'Cairo',
+                  fontSize: 12,
+                  color: context.textSecondary),
               textAlign: TextAlign.center,
             ),
           ),
@@ -322,6 +325,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
   late final TextEditingController _costCtrl;
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _sizeCtrl;
+  late final TextEditingController _barcodeCtrl;
   late final TextEditingController _prodDateCtrl;
   late final TextEditingController _expDateCtrl;
   XFile? _selectedImage;
@@ -352,6 +356,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                 ? ex.sizeMl!.toInt().toString()
                 : ex.sizeMl!.toString())
             : '');
+    _barcodeCtrl = TextEditingController(text: ex?.barcode ?? '');
     _prodDateCtrl = TextEditingController(
         text: ex?.productionDate != null ? _fmtDate(ex!.productionDate!) : '');
     _expDateCtrl = TextEditingController(
@@ -365,6 +370,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
     _costCtrl.dispose();
     _qtyCtrl.dispose();
     _sizeCtrl.dispose();
+    _barcodeCtrl.dispose();
     _prodDateCtrl.dispose();
     _expDateCtrl.dispose();
     super.dispose();
@@ -446,6 +452,8 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
       final costText = ArabicNormalizer.normalizeDigits(_costCtrl.text).trim();
       final parsedCost = costText.isNotEmpty ? double.tryParse(costText) : null;
 
+      final cleanBarcode = BarcodeScannerScreen.cleanBarcode(_barcodeCtrl.text);
+
       Navigator.pop(
         context,
         ProductUnit(
@@ -458,7 +466,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
           sizeMl: double.tryParse(
               ArabicNormalizer.normalizeDigits(_sizeCtrl.text).trim()),
           imageUrl: imageUrl,
-          barcode: widget.existing?.barcode,
+          barcode: cleanBarcode.isNotEmpty ? cleanBarcode : null,
           productionDate: _prodDateCtrl.text.trim().isEmpty
               ? null
               : DateTime.tryParse(_prodDateCtrl.text.trim()),
@@ -514,9 +522,9 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
       child: Container(
         constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.92),
-        decoration: const BoxDecoration(
-          color: Color(0xFFF5F7FA),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: context.bgPage,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
         child: Column(
           children: [
@@ -525,7 +533,7 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
               width: 42,
               height: 4,
               decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: context.borderColor,
                   borderRadius: BorderRadius.circular(10)),
             ),
             Expanded(
@@ -541,10 +549,11 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                             ? 'إضافة كمية جديدة'
                             : 'تعديل الكمية',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 16,
-                            fontWeight: FontWeight.w800),
+                            fontWeight: FontWeight.w800,
+                            color: context.textPrimary),
                       ),
                       const SizedBox(height: 16),
                       GestureDetector(
@@ -554,9 +563,9 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.bgCard,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFE6E9ED)),
+                            border: Border.all(color: context.borderColor),
                           ),
                           child: Row(
                             children: [
@@ -604,8 +613,10 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                         controller: _labelCtrl,
                         textDirection: TextDirection.rtl,
                         decoration: _dec(
-                            'اسم الكمية، مثل: حبة، نصف كرتون، ربع كرتون *'),
-                        style: const TextStyle(fontFamily: 'Cairo'),
+                            'اسم الكمية، مثل: حبة، نصف كرتون، ربع كرتون *',
+                            context),
+                        style: TextStyle(
+                            fontFamily: 'Cairo', color: context.textPrimary),
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'اسم الكمية مطلوب'
                             : null,
@@ -623,9 +634,11 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter()
                               ],
-                              decoration: _dec('سعر البيع ر.ي *'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('سعر البيع ر.ي *', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                               validator: (v) {
                                 final p = double.tryParse(
                                     ArabicNormalizer.normalizeDigits(v ?? '')
@@ -647,9 +660,11 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter()
                               ],
-                              decoration: _dec('سعر الشراء 🔒'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('سعر الشراء 🔒', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                             ),
                           ),
                         ],
@@ -665,9 +680,11 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter(allowDecimal: false)
                               ],
-                              decoration: _dec('عدد الحبات في الوحدة *'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('عدد الحبات في الوحدة *', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                               validator: (v) {
                                 final q = int.tryParse(
                                     ArabicNormalizer.normalizeDigits(v ?? '')
@@ -689,12 +706,45 @@ class _UnitEditModalSheetState extends State<_UnitEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter()
                               ],
-                              decoration: _dec('الحجم بالمل (اختياري)'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('الحجم بالمل (اختياري)', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _barcodeCtrl,
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            color: context.textPrimary),
+                        decoration:
+                            _dec('باركود هذه الوحدة (اختياري)', context)
+                                .copyWith(
+                          suffixIcon: IconButton(
+                            tooltip: 'مسح بالكاميرا',
+                            icon: const Icon(Icons.qr_code_scanner_rounded,
+                                color: AppColors.primary, size: 20),
+                            onPressed: _saving
+                                ? null
+                                : () async {
+                                    final scanned =
+                                        await BarcodeScannerScreen.scan(
+                                            context);
+                                    if (scanned != null &&
+                                        scanned.trim().isNotEmpty &&
+                                        mounted) {
+                                      setState(
+                                          () => _barcodeCtrl.text = scanned);
+                                    }
+                                  },
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Row(
@@ -799,13 +849,14 @@ class _UnitManualDateField extends StatelessWidget {
       inputFormatters: [
         DateInputFormatter(),
       ],
-      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+      style: TextStyle(
+          fontFamily: 'Cairo', fontSize: 13, color: context.textPrimary),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(
+        hintStyle: TextStyle(
           fontFamily: 'Cairo',
           fontSize: 11,
-          color: Color(0xFFAAAAAA),
+          color: context.textHint,
         ),
         prefixIcon: IconButton(
           icon: Icon(icon, size: 16, color: AppColors.primary),
@@ -813,16 +864,16 @@ class _UnitManualDateField extends StatelessWidget {
           onPressed: () => _pickDate(context),
         ),
         filled: true,
-        fillColor: Colors.white,
+        fillColor: context.bgCard,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFFEEEEEE)),
+          borderSide: BorderSide(color: context.borderColor),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFFEEEEEE)),
+          borderSide: BorderSide(color: context.borderColor),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
@@ -835,20 +886,24 @@ class _UnitManualDateField extends StatelessWidget {
 
 String _fmtDate(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-InputDecoration _dec(String hint) => InputDecoration(
+InputDecoration _dec(String hint, [BuildContext? context]) => InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(
-          fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
+      hintStyle: TextStyle(
+          fontFamily: 'Cairo',
+          fontSize: 12,
+          color: context?.textHint ?? Colors.grey),
       filled: true,
-      fillColor: Colors.white,
+      fillColor: context?.bgCard ?? Colors.white,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFFEEEEEE)),
+        borderSide: BorderSide(
+            color: context?.borderColor ?? const Color(0xFFEEEEEE)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFFEEEEEE)),
+        borderSide: BorderSide(
+            color: context?.borderColor ?? const Color(0xFFEEEEEE)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
@@ -1031,7 +1086,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
             margin: const EdgeInsets.only(top: 8),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: context.bgCard,
               borderRadius: BorderRadius.circular(12),
               border:
                   Border.all(color: Colors.deepPurple.withValues(alpha: 0.25)),
@@ -1367,9 +1422,9 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
       child: Container(
         constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.94),
-        decoration: const BoxDecoration(
-          color: Color(0xFFF8FAFB),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: context.bgPage,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
         child: Column(
           children: [
@@ -1378,7 +1433,7 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
               width: 42,
               height: 4,
               decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: context.borderColor,
                   borderRadius: BorderRadius.circular(10)),
             ),
             Padding(
@@ -1391,10 +1446,11 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                     widget.existing == null
                         ? 'إضافة حجم / نوع جديد'
                         : 'تعديل الحجم (${widget.existing!.label})',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
+                      color: context.textPrimary,
                     ),
                   ),
                   const Spacer(),
@@ -1405,7 +1461,7 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                 ],
               ),
             ),
-            const Divider(height: 1),
+            Divider(height: 1, color: context.borderColor),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
@@ -1421,9 +1477,9 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                           height: 74,
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.bgCard,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFE6E9ED)),
+                            border: Border.all(color: context.borderColor),
                           ),
                           child: Row(
                             children: [
@@ -1438,13 +1494,14 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                                 child: _imagePreview(),
                               ),
                               const SizedBox(width: 12),
-                              const Expanded(
+                              Expanded(
                                 child: Text(
                                   'صورة خاصة بهذا الحجم (اختياري)',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
+                                    color: context.textPrimary,
                                   ),
                                 ),
                               ),
@@ -1458,10 +1515,13 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                       TextFormField(
                         controller: _labelCtrl,
                         textDirection: TextDirection.rtl,
-                        style: const TextStyle(
-                            fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            color: context.textPrimary),
                         decoration: _dec(
-                            'اسم الحجم (مثال: كبير ، صغير ، 5 كجم ، عائلي) *'),
+                            'اسم الحجم (مثال: كبير ، صغير ، 5 كجم ، عائلي) *',
+                            context),
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'اسم الحجم مطلوب'
                             : null,
@@ -1481,9 +1541,11 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter()
                               ],
-                              decoration: _dec('سعر البيع ر.ي *'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('سعر البيع ر.ي *', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                               validator: (v) {
                                 final p = double.tryParse(
                                     ArabicNormalizer.normalizeDigits(v ?? '')
@@ -1505,9 +1567,11 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter()
                               ],
-                              decoration: _dec('سعر الشراء 🔒'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('سعر الشراء 🔒', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                             ),
                           ),
                         ],
@@ -1527,9 +1591,11 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter()
                               ],
-                              decoration: _dec('مخزون الحجم (كرتون) *'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration: _dec('مخزون الحجم (كرتون) *', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -1541,9 +1607,12 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                               inputFormatters: const [
                                 ArabicDigitsInputFormatter(allowDecimal: false)
                               ],
-                              decoration: _dec('حبات بالكرتون لهذا الحجم'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                              decoration:
+                                  _dec('حبات بالكرتون لهذا الحجم', context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                             ),
                           ),
                         ],
@@ -1553,10 +1622,13 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                       TextFormField(
                         controller: _sizeCtrl,
                         textDirection: TextDirection.rtl,
-                        decoration:
-                            _dec('وصف الحجم أو الوزن (مثال: 1.5 لتر ، 250 مل)'),
-                        style:
-                            const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                        decoration: _dec(
+                            'وصف الحجم أو الوزن (مثال: 1.5 لتر ، 250 مل)',
+                            context),
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            color: context.textPrimary),
                       ),
                       const SizedBox(height: 8),
 
@@ -1568,9 +1640,12 @@ class _VariantEditModalSheetState extends State<_VariantEditModalSheet> {
                               controller: _barcodeCtrl,
                               textDirection: TextDirection.ltr,
                               decoration: _dec(
-                                  'باركود الحجم المنفصل (أدخل يدوياً أو امسح بالكاميرا)'),
-                              style: const TextStyle(
-                                  fontFamily: 'Cairo', fontSize: 13),
+                                  'باركود الحجم المنفصل (أدخل يدوياً أو امسح بالكاميرا)',
+                                  context),
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 13,
+                                  color: context.textPrimary),
                             ),
                           ),
                           const SizedBox(width: 8),

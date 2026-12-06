@@ -79,6 +79,36 @@ class _ProductCardState extends ConsumerState<ProductCard> {
   }
 
   double get _currentStock => _activeVariant?.stock ?? widget.product.baseStock;
+
+  int _computeMaxAddableUnits() {
+    final v = _activeVariant;
+    final isBaseVariant = v == null || v.id == 'base_default';
+    final effectiveVariant = isBaseVariant ? null : v;
+    final availableStock = _currentStock;
+    if (availableStock <= 0) return 0;
+
+    final cartonCap = (v?.itemsPerCarton ?? widget.product.itemsPerCarton ?? 1);
+    final safeCap = cartonCap > 0 ? cartonCap : 1;
+    final unitQty = (_selectedUnit?.qty ?? safeCap) > 0
+        ? (_selectedUnit?.qty ?? safeCap)
+        : 1;
+
+    double usedCartons = 0.0;
+    for (final cItem in ref.read(cartProvider).values) {
+      if (cItem.product.id == widget.product.id &&
+          (cItem.selectedVariant?.id ?? '') == (effectiveVariant?.id ?? '')) {
+        final cCap = cItem.selectedVariant?.itemsPerCarton ??
+            cItem.product.itemsPerCarton ??
+            1;
+        final uQty = cItem.selectedUnit?.qty ?? cCap;
+        usedCartons += (cItem.quantity * uQty) / (cCap > 0 ? cCap : 1);
+      }
+    }
+
+    final remainingCartons =
+        (availableStock - usedCartons).clamp(0.0, availableStock);
+    return ((remainingCartons * safeCap) / unitQty).floor().clamp(0, 999);
+  }
   void _onVariantSelected(int index) {
     if (_selectedVariantIndex == index) return;
     HapticFeedback.selectionClick();
@@ -116,27 +146,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
       return;
     }
 
-    final cartonCap = (v?.itemsPerCarton ?? widget.product.itemsPerCarton ?? 1);
-    final safeCap = cartonCap > 0 ? cartonCap : 1;
-    final unitQty = (_selectedUnit?.qty ?? safeCap) > 0
-        ? (_selectedUnit?.qty ?? safeCap)
-        : 1;
-
-    double usedCartons = 0.0;
-    for (final cItem in ref.read(cartProvider).values) {
-      if (cItem.product.id == widget.product.id &&
-          (cItem.selectedVariant?.id ?? '') == (effectiveVariant?.id ?? '')) {
-        final cCap = cItem.selectedVariant?.itemsPerCarton ??
-            cItem.product.itemsPerCarton ??
-            1;
-        final uQty = cItem.selectedUnit?.qty ?? cCap;
-        usedCartons += (cItem.quantity * uQty) / (cCap > 0 ? cCap : 1);
-      }
-    }
-
-    final remainingCartons =
-        (availableStock - usedCartons).clamp(0.0, availableStock);
-    final maxAddableUnits = ((remainingCartons * safeCap) / unitQty).floor();
+    final maxAddableUnits = _computeMaxAddableUnits();
 
     if (maxAddableUnits <= 0) {
       ScaffoldMessenger.of(context).clearSnackBars();
@@ -153,7 +163,11 @@ class _ProductCardState extends ConsumerState<ProductCard> {
       return;
     }
 
-    final qtyToAdd = _qty > maxAddableUnits ? maxAddableUnits : _qty;
+    final wasCapped = _qty > maxAddableUnits;
+    final qtyToAdd = wasCapped ? maxAddableUnits : _qty;
+    if (wasCapped) {
+      setState(() => _qty = maxAddableUnits);
+    }
     HapticFeedback.mediumImpact();
 
     ref.read(cartProvider.notifier).addItem(
@@ -171,15 +185,17 @@ class _ProductCardState extends ConsumerState<ProductCard> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          '✅ تمت إضافة $qtyToAdd من $title للسلة',
+          wasCapped
+              ? '⚠️ تمت إضافة $qtyToAdd فقط من $title (الحد الأقصى المتاح بالمستودع)'
+              : '✅ تمت إضافة $qtyToAdd من $title للسلة',
           style: const TextStyle(fontFamily: 'Cairo'),
           textAlign: TextAlign.right,
         ),
-        backgroundColor: AppColors.primary,
+        backgroundColor: wasCapped ? Colors.orange.shade700 : AppColors.primary,
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 85),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(milliseconds: 1500),
+        duration: const Duration(milliseconds: 1800),
       ),
     );
   }
@@ -213,21 +229,36 @@ class _ProductCardState extends ConsumerState<ProductCard> {
     );
 
     if (result != null && result > 0 && mounted) {
-      final v = _activeVariant;
-      final availableStock = _currentStock;
-      final cartonCap =
-          (v?.itemsPerCarton ?? widget.product.itemsPerCarton ?? 1);
-      final safeCap = cartonCap > 0 ? cartonCap : 1;
-      final unitQty = (_selectedUnit?.qty ?? safeCap) > 0
-          ? (_selectedUnit?.qty ?? safeCap)
-          : 1;
-
-      final maxUnits = availableStock > 0
-          ? ((availableStock * safeCap) / unitQty).floor().clamp(1, 999)
-          : 999;
-
+      final maxUnits = _computeMaxAddableUnits();
+      if (maxUnits <= 0) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'وصلت للحد الأقصى المتوفر في المستودع لهذا الصنف داخل سلتك',
+              style: TextStyle(fontFamily: 'Cairo'),
+            ),
+            backgroundColor: Colors.orange,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
       final finalQty = result > maxUnits ? maxUnits : result;
       setState(() => _qty = finalQty);
+      if (result > maxUnits) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تم ضبط الكمية على الحد الأقصى المتاح ($maxUnits $_currentUnitLabel)',
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
+            backgroundColor: Colors.orange.shade700,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
@@ -554,6 +585,25 @@ class _ProductCardState extends ConsumerState<ProductCard> {
                       ),
                       GestureDetector(
                         onTap: () {
+                          final maxUnits = _computeMaxAddableUnits();
+                          if (maxUnits <= 0 || _qty >= maxUnits) {
+                            HapticFeedback.heavyImpact();
+                            ScaffoldMessenger.of(context).clearSnackBars();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  maxUnits <= 0
+                                      ? 'وصلت للحد الأقصى المتوفر في المستودع داخل سلتك'
+                                      : 'الحد الأقصى المتاح حالياً هو $maxUnits $_currentUnitLabel',
+                                  style: const TextStyle(fontFamily: 'Cairo'),
+                                ),
+                                backgroundColor: Colors.orange.shade700,
+                                behavior: SnackBarBehavior.floating,
+                                duration: const Duration(milliseconds: 1600),
+                              ),
+                            );
+                            return;
+                          }
                           HapticFeedback.lightImpact();
                           setState(() => _qty++);
                         },

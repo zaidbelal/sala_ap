@@ -311,18 +311,38 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                                       ?.toString()
                                       .trim();
                               ProductVariant? matchedVariant;
+                              ProductUnit? matchedUnit;
                               if (scannedCode != null &&
-                                  scannedCode.isNotEmpty &&
-                                  productModel.hasVariants) {
+                                  scannedCode.isNotEmpty) {
                                 final scannedVars =
                                     BarcodeTools.variants(scannedCode).toSet();
-                                matchedVariant =
-                                    productModel.allVariantsWithBase.where((v) {
-                                  final vb = v.barcode?.trim() ?? '';
-                                  if (vb.isEmpty) return false;
-                                  return BarcodeTools.variants(vb)
+                                bool matchesCode(String? code) {
+                                  final c = code?.trim() ?? '';
+                                  if (c.isEmpty) return false;
+                                  return BarcodeTools.variants(c)
                                       .any(scannedVars.contains);
-                                }).firstOrNull;
+                                }
+
+                                if (productModel.hasVariants) {
+                                  for (final v
+                                      in productModel.allVariantsWithBase) {
+                                    if (matchesCode(v.barcode)) {
+                                      matchedVariant = v;
+                                      break;
+                                    }
+                                    final uMatch = v.units
+                                        .where((u) => matchesCode(u.barcode))
+                                        .firstOrNull;
+                                    if (uMatch != null) {
+                                      matchedVariant = v;
+                                      matchedUnit = uMatch;
+                                      break;
+                                    }
+                                  }
+                                }
+                                matchedUnit ??= productModel.units
+                                    .where((u) => matchesCode(u.barcode))
+                                    .firstOrNull;
                               }
                               showModalBottomSheet(
                                 context: context,
@@ -331,6 +351,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                                 builder: (_) => ProductDetailsSheet(
                                   product: productModel,
                                   initialVariant: matchedVariant,
+                                  initialUnit: matchedUnit,
                                 ),
                               );
                             }
@@ -368,7 +389,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                                       color: AppColors.primary),
                                 ),
                               ),
-                              const Icon(Icons.arrow_back_ios_rounded,
+                              const Icon(Icons.arrow_forward_ios_rounded,
                                   size: 13, color: AppColors.primary),
                             ]),
                           ),
@@ -526,10 +547,27 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 40),
                               child: Center(
-                                child: Text(
-                                  'تعذّر تحميل الأصناف',
-                                  style: AppTextStyles.bodyMedium
-                                      .copyWith(color: Colors.grey[500]),
+                                child: Column(
+                                  children: [
+                                    Icon(Icons.wifi_off_rounded,
+                                        size: 44, color: context.iconSecondary),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      'تعذّر تحميل الأصناف',
+                                      style: AppTextStyles.bodyMedium.copyWith(
+                                          color: context.textSecondary),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    TextButton.icon(
+                                      onPressed: () =>
+                                          ref.invalidate(categoriesProvider),
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 18),
+                                      label: const Text('إعادة المحاولة',
+                                          style:
+                                              TextStyle(fontFamily: 'Cairo')),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -645,7 +683,7 @@ class _CategoriesSkeletonState extends State<_CategoriesSkeleton>
         opacity: Tween<double>(begin: 0.4, end: 1.0).animate(_c),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.grey[200],
+            color: context.bgInput,
             borderRadius: AppRadius.lgAll,
           ),
         ),

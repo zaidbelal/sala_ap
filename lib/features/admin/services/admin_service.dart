@@ -84,6 +84,10 @@ class AdminOrder {
   final double? latitude;
   final double? longitude;
   final String? signatureUrl;
+  final String? driverId;
+  final String? driverName;
+  final double deliveryFee;
+  final Map<String, dynamic>? deliveryIssue;
 
   const AdminOrder({
     required this.id,
@@ -104,6 +108,10 @@ class AdminOrder {
     this.latitude,
     this.longitude,
     this.signatureUrl,
+    this.driverId,
+    this.driverName,
+    this.deliveryFee = 0.0,
+    this.deliveryIssue,
   });
 
   factory AdminOrder.fromMap(Map<String, dynamic> m) {
@@ -147,6 +155,12 @@ class AdminOrder {
       latitude: (m['latitude'] as num?)?.toDouble(),
       longitude: (m['longitude'] as num?)?.toDouble(),
       signatureUrl: m['signature_url']?.toString(),
+      driverId: m['driver_id']?.toString(),
+      driverName: m['driver_name']?.toString(),
+      deliveryFee: (m['delivery_fee'] as num?)?.toDouble() ?? 0.0,
+      deliveryIssue: m['delivery_issue'] is Map
+          ? Map<String, dynamic>.from(m['delivery_issue'] as Map)
+          : null,
     );
   }
 }
@@ -684,6 +698,146 @@ class AdminService {
     }
   }
 
+  /// إحصائيات لوحة التحكم حسب الفترة الزمنية ('today' | 'week' | 'month' | 'all')
+  Future<AdminStats> getPeriodStats(
+    String period, {
+    bool forceRefresh = false,
+  }) async {
+    if (period == 'all') {
+      return getStats(forceRefresh: forceRefresh);
+    }
+
+    final nowYemen = DateTime.now().toUtc().add(const Duration(hours: 3));
+    late final DateTime startLocal;
+    switch (period) {
+      case 'week':
+        // بداية الأسبوع (السبت أو آخر 7 أيام منذ بداية اليوم)
+        final todayStart =
+            DateTime.utc(nowYemen.year, nowYemen.month, nowYemen.day);
+        startLocal = todayStart.subtract(const Duration(days: 6));
+        break;
+      case 'month':
+        startLocal = DateTime.utc(nowYemen.year, nowYemen.month, 1);
+        break;
+      case 'today':
+      default:
+        startLocal = DateTime.utc(nowYemen.year, nowYemen.month, nowYemen.day);
+        break;
+    }
+    final startUtc = startLocal.subtract(const Duration(hours: 3));
+
+    int totalMerchants = 0;
+    bool isPartial = false;
+    String? failureReason;
+
+    try {
+      final mSnap = await _db
+          .collection('profiles')
+          .where('role', isEqualTo: 'merchant')
+          .count()
+          .get();
+      totalMerchants = mSnap.count ?? 0;
+    } catch (_) {
+      isPartial = true;
+      failureReason ??= 'merchants_count_failed';
+    }
+
+    int totalOrders = 0;
+    int pendingOrders = 0;
+    int deliveredOrders = 0;
+    int cancelledOrders = 0;
+    double grossRevenue = 0.0;
+    double totalProfit = 0.0;
+    double returnedRevenue = 0.0;
+    bool hasCostData = false;
+
+    try {
+      final ordersSnap = await _db
+          .collection('orders')
+          .where('created_at',
+              isGreaterThanOrEqualTo: Timestamp.fromDate(startUtc))
+          .get(const GetOptions(source: Source.serverAndCache));
+
+      totalOrders = ordersSnap.docs.length;
+      for (final doc in ordersSnap.docs) {
+        final d = doc.data();
+        final status = d['status']?.toString().toLowerCase().trim() ?? '';
+        final amount = (d['total_amount'] as num?)?.toDouble() ??
+            (d['total'] as num?)?.toDouble() ??
+            0.0;
+        final retAmt = (d['returned_amount'] as num?)?.toDouble() ??
+            (d['refund_amount'] as num?)?.toDouble() ??
+            0.0;
+
+        if (status == 'pending') {
+          pendingOrders++;
+        } else if (status == 'cancelled' || status == 'rejected') {
+          cancelledOrders++;
+        } else if (status == 'delivered') {
+          deliveredOrders++;
+          grossRevenue += amount + retAmt;
+          returnedRevenue += retAmt;
+          final rawProfit = d['total_profit'] ?? d['profit'];
+          if (rawProfit is num) {
+            hasCostData = true;
+            totalProfit += rawProfit.toDouble();
+          }
+        } else if (status == 'returned') {
+          returnedRevenue += retAmt > 0 ? retAmt : amount;
+        }
+      }
+    } catch (_) {
+      isPartial = true;
+      failureReason ??= 'period_orders_failed';
+    }
+
+    return AdminStats(
+      totalOrders: totalOrders,
+      pendingOrders: pendingOrders,
+      totalMerchants: totalMerchants,
+      totalRevenue: grossRevenue,
+      netRevenue:
+          (grossRevenue - returnedRevenue).clamp(0.0, double.infinity),
+      totalProfit: totalProfit,
+      returnedAmount: returnedRevenue,
+      cancelledOrders: cancelledOrders,
+      deliveredOrders: deliveredOrders,
+      hasCostData: hasCostData,
+      isPartial: isPartial,
+      failureReason: failureReason,
+    );
+  }
+
+  /// بث فوري لعدد الطلبات المعلقة لشارة التبويب
+  Stream<int> watchPendingOrdersCount() {
+    return _db
+        .collection('orders')
+        .where('status', isEqualTo: 'pending')
+        .snapshots(includeMetadataChanges: false)
+        .map((snap) => snap.docs.length);
+  }
+
+  /// بث فوري لعدد طلبات الإرجاع المعلقة لشارة التبويب
+  Stream<int> watchPendingReturnsCount() {
+    return _db
+        .collection('order_returns')
+        .where('status', isEqualTo: 'pending')
+        .snapshots(includeMetadataChanges: false)
+        .map((snap) => snap.docs.length);
+  }
+
+  /// بث فوري لعدد الإشعارات غير المقروءة للإدارة
+  Stream<int> watchUnreadNotificationsCount(String userId) {
+    final cleanId = userId.trim();
+    if (cleanId.isEmpty) return Stream.value(0);
+    return _db
+        .collection('user_notifications')
+        .where('user_id', isEqualTo: cleanId)
+        .snapshots(includeMetadataChanges: false)
+        .map((snap) =>
+            snap.docs.where((d) => d.data()['is_read'] != true).length);
+  }
+
   Stream<double> watchPermanentProfit() {
     return _db
         .collection('stats')
@@ -740,6 +894,21 @@ class AdminService {
     return snap.docs
         .map((d) => AdminOrder.fromMap({'id': d.id, ...d.data()}))
         .toList();
+  }
+
+  Future<AdminOrder?> getOrderById(String orderId) async {
+    final cleanId = orderId.trim();
+    if (cleanId.isEmpty) return null;
+    try {
+      final doc = await _db
+          .collection('orders')
+          .doc(cleanId)
+          .get(const GetOptions(source: Source.serverAndCache));
+      if (!doc.exists || doc.data() == null) return null;
+      return AdminOrder.fromMap({'id': doc.id, ...doc.data()!});
+    } catch (_) {
+      return null;
+    }
   }
 
   Stream<List<AdminOrder>> watchOrders({List<String>? statuses}) {
@@ -906,6 +1075,25 @@ class AdminService {
       }
 
       rethrow;
+    }
+  }
+
+  Future<void> markAllNotificationsRead(String userId) async {
+    final cleanId = userId.trim();
+    if (cleanId.isEmpty) return;
+    final snap = await _db
+        .collection('user_notifications')
+        .where('user_id', isEqualTo: cleanId)
+        .get();
+    final unread = snap.docs.where((d) => d.data()['is_read'] != true).toList();
+    if (unread.isEmpty) return;
+    for (var i = 0; i < unread.length; i += 400) {
+      final batch = _db.batch();
+      final end = i + 400 > unread.length ? unread.length : i + 400;
+      for (final doc in unread.sublist(i, end)) {
+        batch.update(doc.reference, {'is_read': true});
+      }
+      await batch.commit();
     }
   }
 
@@ -1270,12 +1458,97 @@ class AdminService {
         .toList();
   }
 
+  /// جلب السائقين مع عدد الطلبات الجارية لكل سائق لاختيار السائق الأنسب
+  Future<List<Map<String, dynamic>>> getDrivers() async {
+    final driversSnap = await _db
+        .collection('profiles')
+        .where('role', isEqualTo: 'driver')
+        .get(const GetOptions(source: Source.serverAndCache));
+
+    final activeCounts = <String, int>{};
+    try {
+      final activeOrders = await _db
+          .collection('orders')
+          .where('status', whereIn: ['shipped', 'on_the_way']).get(
+              const GetOptions(source: Source.serverAndCache));
+      for (final doc in activeOrders.docs) {
+        final dId = doc.data()['driver_id']?.toString() ?? '';
+        if (dId.isNotEmpty) {
+          activeCounts[dId] = (activeCounts[dId] ?? 0) + 1;
+        }
+      }
+    } catch (_) {}
+
+    final list = driversSnap.docs.map((d) {
+      final data = d.data();
+      return {
+        'id': d.id,
+        ...data,
+        'active_orders_count': activeCounts[d.id] ?? 0,
+      };
+    }).toList();
+
+    list.sort((a, b) {
+      final aActive = a['is_active'] != false && a['is_banned'] != true;
+      final bActive = b['is_active'] != false && b['is_banned'] != true;
+      if (aActive != bActive) return aActive ? -1 : 1;
+      return (a['active_orders_count'] as int)
+          .compareTo(b['active_orders_count'] as int);
+    });
+    return list;
+  }
+
+  /// جلب السائقين وأعضاء فريق الإدارة لمتابعة صلاحياتهم وحالاتهم
+  Future<List<Map<String, dynamic>>> getStaffUsers() async {
+    final snap = await _db.collection('profiles').where('role', whereIn: [
+      'driver',
+      'admin',
+      'super_admin',
+      'accountant',
+      'warehouse_manager',
+    ]).get(const GetOptions(source: Source.serverAndCache));
+
+    final activeCounts = <String, int>{};
+    try {
+      final activeOrders = await _db
+          .collection('orders')
+          .where('status', whereIn: ['shipped', 'on_the_way']).get(
+              const GetOptions(source: Source.serverAndCache));
+      for (final doc in activeOrders.docs) {
+        final dId = doc.data()['driver_id']?.toString() ?? '';
+        if (dId.isNotEmpty) {
+          activeCounts[dId] = (activeCounts[dId] ?? 0) + 1;
+        }
+      }
+    } catch (_) {}
+
+    final list = snap.docs.map((d) {
+      final data = d.data();
+      return {
+        'id': d.id,
+        ...data,
+        'active_orders_count': activeCounts[d.id] ?? 0,
+      };
+    }).toList();
+
+    list.sort((a, b) {
+      final aRole = a['role']?.toString() ?? '';
+      final bRole = b['role']?.toString() ?? '';
+      if (aRole != bRole) return aRole.compareTo(bRole);
+      return (a['full_name']?.toString() ?? '')
+          .compareTo(b['full_name']?.toString() ?? '');
+    });
+    return list;
+  }
+
 // ── دالة موحدة لاستدعاء إدارة الحسابات في السيرفر ──
   Future<void> _callManageUserAccount({
     required String targetUserId,
     required String action,
     String? role,
     bool? isActive,
+    bool? allowCredit,
+    double? creditLimit,
   }) async {
     final cleanId = targetUserId.trim();
     if (cleanId.isEmpty) {
@@ -1294,11 +1567,26 @@ class AdminService {
         'action': action,
         if (role != null) 'role': role.trim().toLowerCase(),
         if (isActive != null) 'isActive': isActive,
+        if (allowCredit != null) 'allowCredit': allowCredit,
+        if (creditLimit != null) 'creditLimit': creditLimit,
       });
     } on FirebaseFunctionsException catch (e) {
       throw StateError(e.message ?? 'فشلت العملية في السيرفر');
     }
   }
+
+  /// تحديد صلاحية الدفع الآجل وسقف الدين للتاجر عبر السيرفر
+  Future<void> setMerchantCreditLimit(
+    String merchantId, {
+    required bool allowCredit,
+    required double creditLimit,
+  }) =>
+      _callManageUserAccount(
+        targetUserId: merchantId,
+        action: 'set_credit_limit',
+        allowCredit: allowCredit,
+        creditLimit: creditLimit,
+      );
 
   // ── تحديث حالة نشاط التاجر عبر السيرفر ──
   Future<void> updateMerchantStatus(String id, bool isActive) =>

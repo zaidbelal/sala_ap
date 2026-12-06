@@ -50,6 +50,8 @@ class _MerchantSearchBarState extends State<MerchantSearchBar> {
       _debounce?.cancel();
       widget.controller.clear();
       widget.onChanged('');
+      FocusScope.of(context).unfocus();
+      widget.onClearAndExit();
     } else {
       widget.onClearAndExit();
     }

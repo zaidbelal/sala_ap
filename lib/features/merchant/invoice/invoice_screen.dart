@@ -31,6 +31,7 @@ class InvoiceScreen extends StatefulWidget {
 class _InvoiceScreenState extends State<InvoiceScreen> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
+  bool _fetchError = false;
   bool _saving = false;
   final _repaintKey = GlobalKey();
 
@@ -51,6 +52,12 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
   }
 
   Future<void> _fetchItems() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _fetchError = false;
+      });
+    }
     try {
       final snap = await FirebaseFirestore.instance
           .collection('order_items')
@@ -60,11 +67,15 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
         setState(() {
           _items = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
           _loading = false;
+          _fetchError = false;
         });
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _loading = false);
+        setState(() {
+          _loading = false;
+          _fetchError = true;
+        });
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('تعذّر تحميل تفاصيل الطلب، تحقق من الاتصال',
               style: TextStyle(fontFamily: 'Cairo')),
@@ -316,7 +327,11 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                                   _MerchantInfo(order: order),
                                   const Divider(
                                       height: 1, color: Color(0xFFF0F0F0)),
-                                  _ItemsTable(items: _items),
+                                  _ItemsTable(
+                                    items: _items,
+                                    hasError: _fetchError,
+                                    onRetry: _fetchItems,
+                                  ),
                                   const Divider(
                                       height: 1, color: Color(0xFFF0F0F0)),
                                   _TotalSection(order: order),
@@ -552,15 +567,38 @@ class _InfoItem extends StatelessWidget {
 // ════════════════════════════════════════════════════════
 class _ItemsTable extends StatelessWidget {
   final List<Map<String, dynamic>> items;
-  const _ItemsTable({required this.items});
+  final bool hasError;
+  final VoidCallback? onRetry;
+  const _ItemsTable({
+    required this.items,
+    this.hasError = false,
+    this.onRetry,
+  });
 
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) {
       return Padding(
         padding: const EdgeInsets.all(20),
-        child: Text('لا توجد تفاصيل منتجات',
-            style: TextStyle(fontFamily: 'Cairo', color: Colors.grey[400])),
+        child: Column(
+          children: [
+            Text(
+              hasError
+                  ? 'تعذر تحميل تفاصيل المنتجات'
+                  : 'لا توجد تفاصيل منتجات',
+              style: TextStyle(fontFamily: 'Cairo', color: Colors.grey[500]),
+            ),
+            if (hasError && onRetry != null) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('إعادة المحاولة',
+                    style: TextStyle(fontFamily: 'Cairo')),
+              ),
+            ],
+          ],
+        ),
       );
     }
     return Column(

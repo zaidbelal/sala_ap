@@ -31,7 +31,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final _storeCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
-  final _addressCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
   LatLng? _location;
@@ -169,14 +168,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _storeCtrl.dispose();
     _nameCtrl.dispose();
     _contactCtrl.dispose();
-    _addressCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _pickLocation() async {
     final result = await Navigator.of(context).push<LatLng>(
-      MaterialPageRoute(builder: (_) => const LocationPickerScreen()),
+      MaterialPageRoute(
+        builder: (_) => LocationPickerScreen(initialLocation: _location),
+      ),
     );
     if (result != null && mounted) setState(() => _location = result);
   }
@@ -571,8 +571,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                 ),
                               ],
                             ),
-                            child: const Icon(Icons.arrow_forward_ios_rounded,
-                                size: 18),
+                            child: Icon(Icons.arrow_back_ios_new_rounded,
+                                size: 18, color: context.textPrimary),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -703,7 +703,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                       height: 44,
                                       decoration: BoxDecoration(
                                         color: _location == null
-                                            ? const Color(0xFFF0F0F0)
+                                            ? context.bgInput
                                             : AppColors.primary
                                                 .withValues(alpha: 0.1),
                                         shape: BoxShape.circle,
@@ -803,13 +803,22 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                             Container(
                               padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
-                                color: Colors.amber[50],
+                                color: context.isDark
+                                    ? Colors.amber.withValues(alpha: 0.14)
+                                    : Colors.amber[50],
                                 borderRadius: AppRadius.mdAll,
-                                border: Border.all(color: Colors.amber[200]!),
+                                border: Border.all(
+                                  color: context.isDark
+                                      ? Colors.amber.withValues(alpha: 0.35)
+                                      : Colors.amber[200]!,
+                                ),
                               ),
                               child: Row(children: [
                                 Icon(Icons.info_outline_rounded,
-                                    size: 15, color: Colors.amber[800]),
+                                    size: 15,
+                                    color: context.isDark
+                                        ? Colors.amber[300]
+                                        : Colors.amber[800]),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
@@ -817,7 +826,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                     style: TextStyle(
                                         fontFamily: 'Cairo',
                                         fontSize: 12,
-                                        color: Colors.amber[900]),
+                                        color: context.isDark
+                                            ? Colors.amber[200]
+                                            : Colors.amber[900]),
                                   ),
                                 ),
                               ]),
@@ -1043,13 +1054,13 @@ class _FormField extends StatelessWidget {
         prefixIcon: Icon(icon, color: context.iconSecondary, size: 20),
         filled: true,
         fillColor: context.bgInput,
-        border: const OutlineInputBorder(
+        border: OutlineInputBorder(
           borderRadius: AppRadius.mdAll,
-          borderSide: BorderSide(color: Color(0xFFEEEEEE)),
+          borderSide: BorderSide(color: context.borderColor),
         ),
-        enabledBorder: const OutlineInputBorder(
+        enabledBorder: OutlineInputBorder(
           borderRadius: AppRadius.mdAll,
-          borderSide: BorderSide(color: Color(0xFFEEEEEE)),
+          borderSide: BorderSide(color: context.borderColor),
         ),
         focusedBorder: const OutlineInputBorder(
           borderRadius: AppRadius.mdAll,

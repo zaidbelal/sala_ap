@@ -4,7 +4,9 @@ import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/widgets/app_map.dart';
 
 class LocationPickerScreen extends StatefulWidget {
-  const LocationPickerScreen({super.key});
+  final LatLng? initialLocation;
+
+  const LocationPickerScreen({super.key, this.initialLocation});
 
   @override
   State<LocationPickerScreen> createState() => _LocationPickerScreenState();
@@ -12,6 +14,12 @@ class LocationPickerScreen extends StatefulWidget {
 
 class _LocationPickerScreenState extends State<LocationPickerScreen> {
   LatLng? _selectedLocation;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedLocation = widget.initialLocation;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +36,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         centerTitle: true,
       ),
       body: AppMap(
-        initialLocation: null,
+        initialLocation: widget.initialLocation,
         defaultCenter: fallbackCenter,
         initialZoom: 16.5,
         title: 'موقع التوصيل',

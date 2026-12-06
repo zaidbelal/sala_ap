@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../services/admin_service.dart';
 import 'catalog_providers.dart';
@@ -101,7 +102,11 @@ class CategoriesTab extends ConsumerWidget {
                         ),
                         onDelete: () async {
                           if (await confirmDelete(
-                              context, list[i]['name'] ?? '')) {
+                            context,
+                            list[i]['name'] ?? '',
+                            warning:
+                                'تحذير: حذف الصنف سيحذف جميع الشركات والمنتجات المرتبطة به!',
+                          )) {
                             try {
                               await ref
                                   .read(adminServiceProvider)
@@ -157,11 +162,12 @@ class _CategoryTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.borderColor),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: context.shadowColor,
               blurRadius: 8,
               offset: const Offset(0, 3))
         ],
@@ -193,10 +199,11 @@ class _CategoryTile extends StatelessWidget {
                 children: [
                   Text(
                     name,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.w700,
-                        fontSize: 14),
+                        fontSize: 14,
+                        color: context.textPrimary),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -368,9 +375,9 @@ class _EditCategoryModalSheetState
             EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
         child: Container(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          decoration: BoxDecoration(
+            color: context.bgCard,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -379,7 +386,7 @@ class _EditCategoryModalSheetState
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: context.borderColor,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -396,23 +403,24 @@ class _EditCategoryModalSheetState
                         color: AppColors.primary, size: 20),
                   ),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'تعديل الصنف',
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
+                        color: context.textPrimary,
                       ),
                     ),
                   ),
                   IconButton(
                     onPressed: _loading ? null : () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded, color: Colors.grey),
+                    icon: Icon(Icons.close_rounded, color: context.textHint),
                   ),
                 ],
               ),
-              const Divider(height: 24),
+              Divider(height: 24, color: context.borderColor),
               GestureDetector(
                 onTap: _loading
                     ? null
@@ -431,9 +439,9 @@ class _EditCategoryModalSheetState
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFB),
+                    color: context.bgInput,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade200),
+                    border: Border.all(color: context.borderColor),
                   ),
                   child: Row(
                     children: [
@@ -627,9 +635,9 @@ class _AddWithImageBarState extends State<AddWithImageBar> {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.bgCard,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.primary.withValues(alpha: 0.12)),
+          border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
           boxShadow: [
             BoxShadow(
                 color: AppColors.primary.withValues(alpha: 0.06),
@@ -648,12 +656,12 @@ class _AddWithImageBarState extends State<AddWithImageBar> {
                 decoration: BoxDecoration(
                   color: _imageBytes != null
                       ? AppColors.primary.withValues(alpha: 0.04)
-                      : const Color(0xFFF8FAFB),
+                      : context.bgInput,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: _imageBytes != null
                         ? AppColors.primary.withValues(alpha: 0.4)
-                        : Colors.grey.withValues(alpha: 0.2),
+                        : context.borderColor,
                   ),
                 ),
                 child: Padding(
@@ -753,8 +761,11 @@ class _AddWithImageBarState extends State<AddWithImageBar> {
                 child: TextField(
                   controller: _ctrl,
                   enabled: !_loading,
-                  decoration: catalogInputDec(widget.hint),
-                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                  decoration: catalogInputDec(widget.hint, context),
+                  style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 13,
+                      color: context.textPrimary),
                   onSubmitted: (_) => _submit(),
                   textInputAction: TextInputAction.done,
                 ),

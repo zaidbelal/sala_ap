@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -7,6 +8,7 @@ import '../../../../../core/constants/app_adaptive_colors.dart';
 import '../../../../../core/services/realtime_hub.dart';
 import '../../../../../core/services/local_storage.dart';
 import '../../services/admin_service.dart';
+import '../../widgets/orders/order_detail_sheet.dart';
 
 final _broadcastNotificationsProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
@@ -14,7 +16,13 @@ final _broadcastNotificationsProvider =
 });
 
 class AdminNotificationsTab extends ConsumerStatefulWidget {
-  const AdminNotificationsTab({super.key});
+  final VoidCallback? onNavigateToReturns;
+  final VoidCallback? onNavigateToOrders;
+  const AdminNotificationsTab({
+    super.key,
+    this.onNavigateToReturns,
+    this.onNavigateToOrders,
+  });
 
   @override
   ConsumerState<AdminNotificationsTab> createState() =>
@@ -286,7 +294,10 @@ class _AdminNotificationsTabState extends ConsumerState<AdminNotificationsTab> {
           // ── المحتوى وفق التبويب المحدد ──
           Expanded(
             child: _selectedSegment == 0
-                ? const _LiveSystemAlertsView()
+                ? _LiveSystemAlertsView(
+                    onNavigateToReturns: widget.onNavigateToReturns,
+                    onNavigateToOrders: widget.onNavigateToOrders,
+                  )
                 : _buildBroadcastSenderView(),
           ),
         ],
@@ -324,14 +335,16 @@ class _AdminNotificationsTabState extends ConsumerState<AdminNotificationsTab> {
                   TextField(
                     controller: _titleCtrl,
                     decoration: _inputDec('عنوان الإشعار العام'),
-                    style: const TextStyle(fontFamily: 'Cairo'),
+                    style: TextStyle(
+                        fontFamily: 'Cairo', color: context.textPrimary),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _bodyCtrl,
                     maxLines: 3,
                     decoration: _inputDec('نص الإشعار والرسالة للتجار...'),
-                    style: const TextStyle(fontFamily: 'Cairo'),
+                    style: TextStyle(
+                        fontFamily: 'Cairo', color: context.textPrimary),
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
@@ -517,7 +530,12 @@ class _AdminNotificationsTabState extends ConsumerState<AdminNotificationsTab> {
 // ⚡ قائمة تنبيهات النظام والطلبات الواردة لحظياً
 // ══════════════════════════════════════════════════════════════
 class _LiveSystemAlertsView extends ConsumerWidget {
-  const _LiveSystemAlertsView();
+  final VoidCallback? onNavigateToReturns;
+  final VoidCallback? onNavigateToOrders;
+  const _LiveSystemAlertsView({
+    this.onNavigateToReturns,
+    this.onNavigateToOrders,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -541,12 +559,13 @@ class _LiveSystemAlertsView extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 14),
-            const Text(
+            Text(
               'لا توجد تنبيهات جديدة',
               style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
+                color: context.textPrimary,
               ),
             ),
             const SizedBox(height: 6),
@@ -555,7 +574,7 @@ class _LiveSystemAlertsView extends ConsumerWidget {
               style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 12,
-                color: Colors.grey[600],
+                color: context.textSecondary,
               ),
             ),
           ],
@@ -568,18 +587,71 @@ class _LiveSystemAlertsView extends ConsumerWidget {
       itemCount: notifs.length,
       itemBuilder: (context, i) {
         final alert = notifs[i];
-        return _AlertNotificationCard(alert: alert);
+        return _AlertNotificationCard(
+          alert: alert,
+          onNavigateToReturns: onNavigateToReturns,
+          onNavigateToOrders: onNavigateToOrders,
+        );
       },
     );
   }
 }
 
-class _AlertNotificationCard extends StatelessWidget {
+class _AlertNotificationCard extends ConsumerWidget {
   final Map<String, dynamic> alert;
-  const _AlertNotificationCard({required this.alert});
+  final VoidCallback? onNavigateToReturns;
+  final VoidCallback? onNavigateToOrders;
+  const _AlertNotificationCard({
+    required this.alert,
+    this.onNavigateToReturns,
+    this.onNavigateToOrders,
+  });
+
+  Future<void> _handleTap(BuildContext context, WidgetRef ref) async {
+    final notifId = alert['id']?.toString() ?? '';
+    final isRead = alert['is_read'] == true;
+    final orderId = alert['order_id']?.toString() ?? '';
+    final type = alert['type']?.toString() ?? '';
+
+    if (!isRead && notifId.isNotEmpty) {
+      unawaited(
+        ref
+            .read(adminServiceProvider)
+            .markNotificationRead(notifId)
+            .catchError((_) {}),
+      );
+    }
+
+    if (orderId.isNotEmpty) {
+      final order = await ref.read(adminServiceProvider).getOrderById(orderId);
+      if (!context.mounted) return;
+      if (order != null) {
+        await showModalBottomSheet(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (_) => OrderDetailSheet(
+            order: order,
+            onStatusChanged: () {
+              ref.read(adminServiceProvider).invalidateStatsCache();
+              ref.invalidate(adminStatsProvider);
+              ref.invalidate(adminTodayStatsProvider);
+            },
+          ),
+        );
+        return;
+      }
+    }
+
+    if (type == 'return_request') {
+      onNavigateToReturns?.call();
+    } else if (orderId.isNotEmpty) {
+      onNavigateToOrders?.call();
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final title = alert['title']?.toString() ?? 'تنبيه نظام';
     final body = alert['body']?.toString() ?? '';
     final type = alert['type']?.toString() ?? '';
@@ -617,118 +689,130 @@ class _AlertNotificationCard extends StatelessWidget {
         badgeIcon = Icons.notifications_active_rounded;
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isRead ? context.bgCard : badgeColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isRead
-              ? context.borderColor
-              : badgeColor.withValues(alpha: 0.35),
-          width: isRead ? 1 : 1.5,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+    return InkWell(
+      onTap: () => _handleTap(context, ref),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isRead ? context.bgCard : badgeColor.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isRead
+                ? context.borderColor
+                : badgeColor.withValues(alpha: 0.35),
+            width: isRead ? 1 : 1.5,
           ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: badgeColor.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
-            child: Icon(badgeIcon, size: 20, color: badgeColor),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 14,
-                          fontWeight:
-                              isRead ? FontWeight.w600 : FontWeight.w800,
-                          color: context.textPrimary,
-                        ),
-                      ),
-                    ),
-                    if (!isRead)
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: badgeColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                  ],
-                ),
-                if (body.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    body,
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 12,
-                      color: context.textSecondary,
-                      height: 1.45,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    if (date != null)
-                      Text(
-                        _formatTime(date),
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 11,
-                          color: context.textHint,
-                        ),
-                      )
-                    else
-                      const SizedBox.shrink(),
-                    if (orderId.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: badgeColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
+          ],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(badgeIcon, size: 20, color: badgeColor),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
                         child: Text(
-                          'طلب: ${orderId.length > 8 ? orderId.substring(0, 8) : orderId}',
+                          title,
                           style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: badgeColor,
+                            fontSize: 14,
+                            fontWeight:
+                                isRead ? FontWeight.w600 : FontWeight.w800,
+                            color: context.textPrimary,
                           ),
                         ),
                       ),
+                      if (!isRead)
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: badgeColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (body.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      body,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        color: context.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
                   ],
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      if (date != null)
+                        Text(
+                          _formatTime(date),
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                            color: context.textHint,
+                          ),
+                        )
+                      else
+                        const SizedBox.shrink(),
+                      if (orderId.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'عرض الطلب: ${orderId.length > 8 ? orderId.substring(0, 8) : orderId}',
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: badgeColor,
+                                ),
+                              ),
+                              const SizedBox(width: 3),
+                              Icon(Icons.open_in_new_rounded,
+                                  size: 11, color: badgeColor),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

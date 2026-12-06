@@ -141,7 +141,7 @@ class _BrandCardState extends State<BrandCard>
                           ),
                           const SizedBox(width: 4),
                           const Icon(
-                            Icons.arrow_back_ios_new_rounded,
+                            Icons.arrow_forward_ios_rounded,
                             size: 12,
                             color: AppColors.primary,
                           ),
@@ -205,7 +205,7 @@ class _LogoSkeletonState extends State<_LogoSkeleton>
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: Tween<double>(begin: 0.4, end: 1.0).animate(_c),
-      child: Container(color: Colors.grey[200]),
+      child: Container(color: context.bgInput),
     );
   }
 }

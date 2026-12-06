@@ -1,9 +1,10 @@
+import 'dart:async';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import 'package:wissal/core/utils/arabic_normalizer.dart';
 
 class ArabicDigitsInputFormatter extends TextInputFormatter {
@@ -131,19 +132,24 @@ Future<String?> uploadCatalogImage(XFile file) async {
 // ════════════════════════════════════════
 // حوار تأكيد الحذف المُحسَّن
 // ════════════════════════════════════════
-Future<bool> confirmDelete(BuildContext context, String name) async {
+Future<bool> confirmDelete(
+  BuildContext context,
+  String name, {
+  String? warning,
+}) async {
   final result = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => Dialog(
+    builder: (ctx) => Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       elevation: 0,
       backgroundColor: Colors.transparent,
       child: Container(
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: ctx.bgCard,
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: ctx.borderColor),
           boxShadow: [
             BoxShadow(
                 color: Colors.red.withValues(alpha: 0.12),
@@ -164,53 +170,85 @@ Future<bool> confirmDelete(BuildContext context, String name) async {
                   color: Colors.red, size: 32),
             ),
             const SizedBox(height: 16),
-            const Text('تأكيد الحذف',
+            Text('تأكيد الحذف',
                 style: TextStyle(
                     fontFamily: 'Cairo',
                     fontSize: 18,
-                    fontWeight: FontWeight.w800)),
+                    fontWeight: FontWeight.w800,
+                    color: ctx.textPrimary)),
             const SizedBox(height: 8),
             RichText(
               textAlign: TextAlign.center,
               text: TextSpan(
-                style: const TextStyle(
+                style: TextStyle(
                     fontFamily: 'Cairo',
                     fontSize: 13,
-                    color: Colors.grey,
+                    color: ctx.textSecondary,
                     height: 1.6),
                 children: [
                   const TextSpan(text: 'هل تريد حذف '),
                   TextSpan(
                     text: '"$name"',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, color: Colors.black87),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800, color: ctx.textPrimary),
                   ),
                   const TextSpan(text: ' نهائياً؟\nلا يمكن التراجع عن هذا.'),
                 ],
               ),
             ),
+            if (warning != null && warning.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.red.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border:
+                      Border.all(color: Colors.red.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded,
+                        color: Colors.red, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        warning,
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.red,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             Row(children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context, false),
+                  onPressed: () => Navigator.pop(ctx, false),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    side: const BorderSide(color: Color(0xFFDDDDDD)),
+                    side: BorderSide(color: ctx.borderColor),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
-                  child: const Text('إلغاء',
+                  child: Text('إلغاء',
                       style: TextStyle(
                           fontFamily: 'Cairo',
-                          color: Colors.grey,
+                          color: ctx.textSecondary,
                           fontWeight: FontWeight.w700)),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: () => Navigator.pop(context, true),
+                  onPressed: () => Navigator.pop(ctx, true),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.red,
                     foregroundColor: Colors.white,
@@ -236,12 +274,15 @@ Future<bool> confirmDelete(BuildContext context, String name) async {
 // ════════════════════════════════════════
 // ديكور حقول الإدخال
 // ════════════════════════════════════════
-InputDecoration catalogInputDec(String hint) => InputDecoration(
+InputDecoration catalogInputDec(String hint, [BuildContext? context]) =>
+    InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(
-          fontFamily: 'Cairo', color: Color(0xFFAAAAAA), fontSize: 13),
+      hintStyle: TextStyle(
+          fontFamily: 'Cairo',
+          color: context?.textHint ?? const Color(0xFFAAAAAA),
+          fontSize: 13),
       filled: true,
-      fillColor: const Color(0xFFF8FAFB),
+      fillColor: context?.bgInput ?? const Color(0xFFF8FAFB),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),

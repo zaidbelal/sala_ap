@@ -119,7 +119,7 @@ class _CartFloatingButtonState extends ConsumerState<CartFloatingButton>
                     fontWeight: FontWeight.w900,
                     color: Colors.white)),
             const SizedBox(width: 6),
-            const Icon(Icons.arrow_back_ios_rounded,
+            const Icon(Icons.arrow_forward_ios_rounded,
                 color: Colors.white, size: 14),
           ],
         ),

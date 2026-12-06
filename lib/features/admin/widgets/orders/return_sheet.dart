@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../services/admin_service.dart';
 
@@ -124,9 +125,9 @@ class _ReturnSheetState extends State<ReturnSheet> {
   Widget build(BuildContext context) {
     final order = widget.order;
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFFF5F7FA),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: context.bgPage,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom + 24),
@@ -139,7 +140,7 @@ class _ReturnSheetState extends State<ReturnSheet> {
             width: 40,
             height: 4,
             decoration: BoxDecoration(
-                color: Colors.grey[300],
+                color: context.borderColor,
                 borderRadius: BorderRadius.circular(2)),
           ),
 
@@ -161,17 +162,17 @@ class _ReturnSheetState extends State<ReturnSheet> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('تسجيل ارجاع',
+                      Text('تسجيل ارجاع',
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF1A1A2E))),
+                              color: context.textPrimary)),
                       Text(order.storeName ?? order.merchantName,
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 12,
-                              color: Colors.grey[500])),
+                              color: context.textSecondary)),
                     ]),
               ),
               if (_hasSelection)
@@ -193,7 +194,7 @@ class _ReturnSheetState extends State<ReturnSheet> {
                 ),
             ]),
           ),
-          const Divider(height: 20),
+          Divider(height: 20, color: context.borderColor),
 
           // المحتوى
           Flexible(
@@ -206,8 +207,9 @@ class _ReturnSheetState extends State<ReturnSheet> {
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.bgCard,
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: context.borderColor),
                     ),
                     child: Column(children: [
                       _ReturnInfoRow(
@@ -215,7 +217,7 @@ class _ReturnSheetState extends State<ReturnSheet> {
                         label: 'البقالة',
                         value: order.storeName ?? order.merchantName,
                       ),
-                      const Divider(height: 16),
+                      Divider(height: 16, color: context.borderColor),
                       _ReturnInfoRow(
                         icon: Icons.phone_rounded,
                         label: 'الهاتف',
@@ -229,26 +231,28 @@ class _ReturnSheetState extends State<ReturnSheet> {
                   // المنتجات
                   Container(
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.bgCard,
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: context.borderColor),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(14, 12, 14, 8),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
                           child: Row(children: [
-                            Icon(Icons.inventory_2_rounded,
+                            const Icon(Icons.inventory_2_rounded,
                                 size: 16, color: AppColors.primary),
-                            SizedBox(width: 6),
+                            const SizedBox(width: 6),
                             Text('اختر المنتجات المرتجعة',
                                 style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontSize: 13,
-                                    fontWeight: FontWeight.w700)),
+                                    fontWeight: FontWeight.w700,
+                                    color: context.textPrimary)),
                           ]),
                         ),
-                        const Divider(height: 1),
+                        Divider(height: 1, color: context.borderColor),
                         if (_loading)
                           const Padding(
                             padding: EdgeInsets.all(24),
@@ -263,7 +267,7 @@ class _ReturnSheetState extends State<ReturnSheet> {
                             padding: const EdgeInsets.all(12),
                             itemCount: _items.length,
                             separatorBuilder: (_, __) =>
-                                const Divider(height: 12),
+                                Divider(height: 12, color: context.borderColor),
                             itemBuilder: (_, i) {
                               final item = _items[i];
                               final name =
@@ -284,10 +288,11 @@ class _ReturnSheetState extends State<ReturnSheet> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(name,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               fontFamily: 'Cairo',
                                               fontSize: 13,
-                                              fontWeight: FontWeight.w700)),
+                                              fontWeight: FontWeight.w700,
+                                              color: context.textPrimary)),
                                       Builder(
                                         builder: (_) {
                                           final unit = (item['unit_label'] ??
@@ -303,7 +308,7 @@ class _ReturnSheetState extends State<ReturnSheet> {
                                               style: TextStyle(
                                                   fontFamily: 'Cairo',
                                                   fontSize: 11,
-                                                  color: Colors.grey[500]));
+                                                  color: context.textSecondary));
                                         },
                                       ),
                                     ],
@@ -312,13 +317,14 @@ class _ReturnSheetState extends State<ReturnSheet> {
                                 Container(
                                   decoration: BoxDecoration(
                                     color: current > 0
-                                        ? const Color(0xFFFFF7ED)
-                                        : const Color(0xFFF5F7FA),
+                                        ? const Color(0xFFEA580C)
+                                            .withValues(alpha: 0.1)
+                                        : context.bgInput,
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(
                                         color: current > 0
                                             ? const Color(0xFFEA580C)
-                                            : Colors.grey[300]!),
+                                            : context.borderColor),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -338,7 +344,7 @@ class _ReturnSheetState extends State<ReturnSheet> {
                                                 fontWeight: FontWeight.w800,
                                                 color: current > 0
                                                     ? const Color(0xFFEA580C)
-                                                    : Colors.grey[700])),
+                                                    : context.textPrimary)),
                                       ),
                                       _CounterBtn(
                                           icon: Icons.add,
@@ -359,21 +365,24 @@ class _ReturnSheetState extends State<ReturnSheet> {
                   // سبب الارجاع
                   Container(
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.bgCard,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.grey[200]!),
+                      border: Border.all(color: context.borderColor),
                     ),
                     child: TextField(
                       controller: _reasonCtrl,
                       maxLines: 3,
                       textDirection: TextDirection.rtl,
-                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+                      style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 13,
+                          color: context.textPrimary),
                       decoration: InputDecoration(
                         hintText: 'سبب الارجاع (مطلوب) ...',
                         hintStyle: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 13,
-                            color: Colors.grey[400]),
+                            color: context.textHint),
                         border: InputBorder.none,
                         contentPadding: const EdgeInsets.all(14),
                       ),
@@ -489,10 +498,11 @@ class _ReturnInfoRow extends StatelessWidget {
               fontFamily: 'Cairo', fontSize: 12, color: Colors.grey[500])),
       Expanded(
         child: Text(value,
-            style: const TextStyle(
+            style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 13,
-                fontWeight: FontWeight.w700)),
+                fontWeight: FontWeight.w700,
+                color: context.textPrimary)),
       ),
     ]);
   }

@@ -180,7 +180,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       children: [
                         Text(
                           'مرحباً بك 👋',
-                          style: AppTextStyles.headlineMedium,
+                          style: AppTextStyles.headlineMedium.copyWith(
+                            color: context.textPrimary,
+                          ),
                         ),
                         const SizedBox(height: 6),
                         Text(
@@ -247,10 +249,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                           decoration: BoxDecoration(
                             gradient: _isPhoneValid
                                 ? AppColors.primaryGradient
-                                : const LinearGradient(
+                                : LinearGradient(
                                     colors: [
-                                      Color(0xFFE0E0E0),
-                                      Color(0xFFE0E0E0),
+                                      context.isDark
+                                          ? context.bgInput
+                                          : const Color(0xFFE0E0E0),
+                                      context.isDark
+                                          ? context.bgInput
+                                          : const Color(0xFFE0E0E0),
                                     ],
                                   ),
                             borderRadius: AppRadius.lgAll,

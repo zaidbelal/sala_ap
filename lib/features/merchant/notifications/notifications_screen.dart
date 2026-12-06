@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/local_storage.dart';
 import '../../../../core/services/realtime_hub.dart';
+import '../orders/models/order_model.dart';
+import '../orders/screens/order_status_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 import 'package:go_router/go_router.dart';
-import 'dart:async';
 
 class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
@@ -18,41 +20,60 @@ class NotificationsScreen extends ConsumerStatefulWidget {
 
 class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   final ScrollController _scrollCtrl = ScrollController();
-  Timer? _markReadDebounce;
   bool _isMarkingRead = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollCtrl.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _markReadDebounce =
-          Timer(const Duration(milliseconds: 800), _markAllRead);
-    });
-  }
-
-  void _onScroll() {
-    _markReadDebounce?.cancel();
-    _markReadDebounce = Timer(const Duration(milliseconds: 500), _markAllRead);
-  }
 
   Future<void> _markAllRead() async {
     if (_isMarkingRead || !mounted) return;
     if (ref.read(unreadCountProvider) == 0) return;
     final uid = AppStorage.userId ?? '';
     if (uid.isEmpty) return;
-    _isMarkingRead = true;
+    setState(() => _isMarkingRead = true);
     try {
       await ref.read(realtimeNotifsProvider.notifier).markAllRead(uid);
     } finally {
-      _isMarkingRead = false;
+      if (mounted) setState(() => _isMarkingRead = false);
+    }
+  }
+
+  Future<void> _onNotificationTap(Map<String, dynamic> data) async {
+    HapticFeedback.selectionClick();
+    final id = data['id']?.toString() ?? '';
+    final isRead = data['is_read'] == true;
+    if (!isRead && id.isNotEmpty) {
+      ref.read(realtimeNotifsProvider.notifier).markRead(id);
+    }
+
+    final orderId = data['order_id']?.toString().trim() ?? '';
+    if (orderId.isEmpty || AppStorage.isDriver || AppStorage.hasAdminAccess) {
+      return;
+    }
+
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(orderId)
+          .get();
+      if (!mounted) return;
+      if (doc.exists && doc.data() != null) {
+        final order = OrderModel.fromJson({'id': doc.id, ...doc.data()!});
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => OrderStatusScreen(order: order)),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذر فتح تفاصيل الطلب حالياً',
+              style: TextStyle(fontFamily: 'Cairo')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
   @override
   void dispose() {
-    _markReadDebounce?.cancel();
-    _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -77,13 +98,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   @override
   Widget build(BuildContext context) {
     final notifs = ref.watch(realtimeNotifsProvider);
-    ref.listen<int>(unreadCountProvider, (prev, next) {
-      if (next > 0) {
-        _markReadDebounce?.cancel();
-        _markReadDebounce =
-            Timer(const Duration(milliseconds: 800), _markAllRead);
-      }
-    });
+    final unreadCount = ref.watch(unreadCountProvider);
     final notificationsNotifier = ref.read(realtimeNotifsProvider.notifier);
 
     return PopScope(
@@ -112,22 +127,43 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                           color: context.bgPage,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.arrow_back_ios_new_rounded,
-                            size: 16),
+                        child: Icon(Icons.arrow_back_ios_new_rounded,
+                            size: 16, color: context.textPrimary),
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'الإشعارات',
                         style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 17,
-                            fontWeight: FontWeight.w800),
+                            fontWeight: FontWeight.w800,
+                            color: context.textPrimary),
                       ),
                     ),
-                    const Icon(Icons.notifications_rounded,
-                        color: AppColors.primary, size: 22),
+                    if (unreadCount > 0)
+                      TextButton.icon(
+                        onPressed: _isMarkingRead ? null : _markAllRead,
+                        icon: _isMarkingRead
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.done_all_rounded, size: 17),
+                        label: const Text(
+                          'قراءة الكل',
+                          style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700),
+                        ),
+                      )
+                    else
+                      const Icon(Icons.notifications_rounded,
+                          color: AppColors.primary, size: 22),
                   ],
                 ),
               ),
@@ -146,7 +182,10 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                                 : 0),
                         itemBuilder: (context, i) {
                           if (i < notifs.length) {
-                            return _NotifCard(data: notifs[i]);
+                            return _NotifCard(
+                              data: notifs[i],
+                              onTap: () => _onNotificationTap(notifs[i]),
+                            );
                           }
                           final userId = AppStorage.userId ?? '';
                           return Center(
@@ -180,13 +219,15 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 // ════════════════════════════════════════
 class _NotifCard extends StatelessWidget {
   final Map<String, dynamic> data;
-  const _NotifCard({required this.data});
+  final VoidCallback? onTap;
+  const _NotifCard({required this.data, this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final title = data['title']?.toString() ?? 'إشعار';
     final body = data['body']?.toString() ?? '';
     final isRead = data['is_read'] == true;
+    final hasOrder = (data['order_id']?.toString().trim() ?? '').isNotEmpty;
     final createdAt = data['created_at'] != null
         ? (data['created_at'] is Timestamp
             ? (data['created_at'] as Timestamp).toDate()
@@ -195,78 +236,87 @@ class _NotifCard extends StatelessWidget {
 
     const color = AppColors.primary;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isRead ? context.bgCard : color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isRead
-              ? Colors.grey.withValues(alpha: 0.12)
-              : color.withValues(alpha: 0.3),
-        ),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 6),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child:
-                const Icon(Icons.notifications_rounded, size: 20, color: color),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isRead ? context.bgCard : color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isRead
+                ? context.borderColor
+                : color.withValues(alpha: 0.3),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Expanded(
-                    child: Text(title,
+          boxShadow: [
+            BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 6),
+          ],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.notifications_rounded,
+                  size: 20, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(
+                      child: Text(title,
+                          style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13,
+                              color: context.textPrimary,
+                              fontWeight:
+                                  isRead ? FontWeight.w600 : FontWeight.w800)),
+                    ),
+                    if (!isRead)
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                            color: color, shape: BoxShape.circle),
+                      ),
+                    if (hasOrder) ...[
+                      const SizedBox(width: 6),
+                      Icon(Icons.arrow_forward_ios_rounded,
+                          size: 12, color: context.iconSecondary),
+                    ],
+                  ]),
+                  if (body.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(body,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 13,
-                            fontWeight:
-                                isRead ? FontWeight.w600 : FontWeight.w800)),
-                  ),
-                  if (!isRead)
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                          color: color, shape: BoxShape.circle),
-                    ),
-                ]),
-                if (body.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(body,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 12,
-                          color: context.textSecondary,
-                          height: 1.5)),
+                            fontSize: 12,
+                            color: context.textSecondary,
+                            height: 1.5)),
+                  ],
+                  if (createdAt != null) ...[
+                    const SizedBox(height: 6),
+                    Text(_formatTime(createdAt),
+                        style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 10,
+                            color: context.textHint)),
+                  ],
                 ],
-                if (createdAt != null) ...[
-                  const SizedBox(height: 6),
-                  Text(_formatTime(createdAt),
-                      style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 10,
-                          color: context.textHint)),
-                ],
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

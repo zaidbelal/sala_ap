@@ -39,7 +39,9 @@ class CategoriesScreen extends ConsumerWidget {
                     children: [
                       Text(
                         'الأصناف',
-                        style: AppTextStyles.headlineMedium,
+                        style: AppTextStyles.headlineMedium.copyWith(
+                          color: context.textPrimary,
+                        ),
                       ),
                       const Spacer(),
                       categoriesAsync.when(

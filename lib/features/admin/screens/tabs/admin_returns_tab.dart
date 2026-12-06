@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:wissal/core/constants/app_adaptive_colors.dart';
+import 'package:wissal/core/utils/arabic_normalizer.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../services/admin_service.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:wissal/core/utils/arabic_normalizer.dart';
+import '../../widgets/orders/order_detail_sheet.dart';
 
 class AdminReturnsPaginationState {
   final List<Map<String, dynamic>> returns;
@@ -165,38 +167,71 @@ final adminReturnsPaginationProvider = StateNotifierProvider.autoDispose<
   return AdminReturnsPaginationNotifier();
 });
 
-class AdminReturnsTab extends ConsumerWidget {
+class AdminReturnsTab extends ConsumerStatefulWidget {
   const AdminReturnsTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AdminReturnsTab> createState() => _AdminReturnsTabState();
+}
+
+class _AdminReturnsTabState extends ConsumerState<AdminReturnsTab> {
+  final _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+  String _statusFilter = 'all'; // all, pending, accepted, rejected
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> _filter(List<Map<String, dynamic>> raw) {
+    return raw.where((r) {
+      final st = r['status']?.toString() ?? 'pending';
+      if (_statusFilter != 'all' && st != _statusFilter) return false;
+      if (_searchQuery.isNotEmpty) {
+        final tokens = ArabicNormalizer.normalize(_searchQuery)
+            .split(' ')
+            .where((t) => t.isNotEmpty)
+            .toList();
+        final hay =
+            '${r['store_name'] ?? ''} ${r['customer_name'] ?? r['merchant_name'] ?? ''} ${r['product_name'] ?? ''} ${r['return_number'] ?? r['invoice_number'] ?? ''} ${r['contact'] ?? ''}';
+        if (!ArabicNormalizer.matches(hay, tokens)) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final paginationState = ref.watch(adminReturnsPaginationProvider);
     final notifier = ref.read(adminReturnsPaginationProvider.notifier);
+    final filtered = _filter(paginationState.returns);
 
     return SafeArea(
       child: Column(
         children: [
           // ── العنوان ──
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+            padding: const EdgeInsets.fromLTRB(20, 16, 16, 8),
             child: Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('المرجوعات',
+                      Text('المرجوعات',
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 22,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF1A1A2E))),
+                              color: context.textPrimary)),
                       Text(
-                        'إجمالي المرجوعات المحملة: ${paginationState.returns.length}',
+                        'المحمل: ${paginationState.returns.length}  •  المعروض: ${filtered.length}',
                         style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 13,
-                            color: Colors.grey[500],
+                            fontSize: 12.5,
+                            color: context.textSecondary,
                             fontWeight: FontWeight.w600),
                       ),
                     ],
@@ -211,6 +246,90 @@ class AdminReturnsTab extends ConsumerWidget {
             ),
           ),
 
+          // ── البحث ──
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _searchQuery = v.trim()),
+              style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 13,
+                  color: context.textPrimary),
+              decoration: InputDecoration(
+                hintText: 'ابحث باسم المتجر، المنتج، أو رقم الفاتورة...',
+                hintStyle: TextStyle(
+                    fontFamily: 'Cairo', fontSize: 12, color: context.textHint),
+                prefixIcon: Icon(Icons.search_rounded,
+                    size: 20, color: context.textHint),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: context.bgCard,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: context.borderColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide(color: context.borderColor),
+                ),
+              ),
+            ),
+          ),
+
+          // ── فلاتر الحالة ──
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Row(
+              children: [
+                for (final item in const [
+                  ('all', 'الكل', AppColors.primary),
+                  ('pending', 'قيد المراجعة', Colors.orange),
+                  ('accepted', 'مقبول', Colors.green),
+                  ('rejected', 'مرفوض', Colors.red),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: ChoiceChip(
+                      label: Text(
+                        item.$2,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _statusFilter == item.$1
+                              ? Colors.white
+                              : item.$3,
+                        ),
+                      ),
+                      selected: _statusFilter == item.$1,
+                      selectedColor: item.$3,
+                      backgroundColor: item.$3.withValues(alpha: 0.1),
+                      side: BorderSide(
+                        color: _statusFilter == item.$1
+                            ? item.$3
+                            : item.$3.withValues(alpha: 0.3),
+                      ),
+                      showCheckmark: false,
+                      onSelected: (_) =>
+                          setState(() => _statusFilter = item.$1),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
           // ── القائمة مع التصفح ──
           Expanded(
             child: paginationState.isLoading
@@ -219,19 +338,24 @@ class AdminReturnsTab extends ConsumerWidget {
                 : paginationState.error != null
                     ? Center(
                         child: Text('خطأ: ${paginationState.error}',
-                            style: const TextStyle(fontFamily: 'Cairo')))
-                    : paginationState.returns.isEmpty
+                            style: TextStyle(
+                                fontFamily: 'Cairo',
+                                color: context.textSecondary)))
+                    : filtered.isEmpty
                         ? Center(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(Icons.assignment_return_outlined,
-                                    size: 64, color: Colors.grey[300]),
+                                    size: 64, color: context.textHint),
                                 const SizedBox(height: 12),
-                                Text('لا توجد مرجوعات',
+                                Text(
+                                    paginationState.returns.isEmpty
+                                        ? 'لا توجد مرجوعات'
+                                        : 'لا توجد نتائج مطابقة للفلتر',
                                     style: TextStyle(
                                         fontFamily: 'Cairo',
-                                        color: Colors.grey[500])),
+                                        color: context.textSecondary)),
                               ],
                             ),
                           )
@@ -240,10 +364,10 @@ class AdminReturnsTab extends ConsumerWidget {
                             onRefresh: () async => notifier.loadInitial(),
                             child: ListView.builder(
                               padding: const EdgeInsets.all(16),
-                              itemCount: paginationState.returns.length +
+                              itemCount: filtered.length +
                                   (paginationState.hasMore ? 1 : 0),
                               itemBuilder: (_, i) {
-                                if (i == paginationState.returns.length) {
+                                if (i == filtered.length) {
                                   return Padding(
                                     padding: const EdgeInsets.symmetric(
                                         vertical: 16),
@@ -274,7 +398,7 @@ class AdminReturnsTab extends ConsumerWidget {
                                   );
                                 }
                                 return _ReturnCard(
-                                  data: paginationState.returns[i],
+                                  data: filtered[i],
                                   onStatusChanged: () => notifier.loadInitial(),
                                 );
                               },
@@ -300,6 +424,7 @@ class _ReturnCard extends ConsumerWidget {
     final status = data['status']?.toString() ?? 'pending';
     final productName = data['product_name']?.toString() ?? 'منتج';
     final qty = (data['quantity'] as num?)?.toInt() ?? 0;
+    final refundAmt = (data['refund_amount'] as num?)?.toDouble() ?? 0.0;
     final reason = data['reason']?.toString() ?? '';
     final storeName = data['store_name']?.toString() ?? '';
     final contact = data['contact']?.toString() ?? '';
@@ -332,151 +457,199 @@ class _ReturnCard extends ConsumerWidget {
       _ => ('قيد المراجعة', Colors.orange),
     };
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: statusColor.withValues(alpha: 0.2)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── رأس ──
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.06),
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(16)),
+    return GestureDetector(
+      onTap: orderId.isEmpty
+          ? null
+          : () async {
+              final order =
+                  await ref.read(adminServiceProvider).getOrderById(orderId);
+              if (!context.mounted || order == null) return;
+              await showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (_) => OrderDetailSheet(
+                  order: order,
+                  onStatusChanged: onStatusChanged,
+                ),
+              );
+            },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: context.bgCard,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: statusColor.withValues(alpha: 0.25)),
+          boxShadow: [
+            BoxShadow(
+              color: context.shadowColor,
+              blurRadius: 10,
+              offset: const Offset(0, 4),
             ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── رأس ──
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.08),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.assignment_return_rounded,
+                        color: statusColor, size: 18),
                   ),
-                  child: Icon(Icons.assignment_return_rounded,
-                      color: statusColor, size: 18),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        displayStore,
-                        style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                            color: Color(0xFF1A1A2E)),
-                      ),
-                      if (customerPersonName.isNotEmpty &&
-                          customerPersonName != displayStore)
-                        Text(customerPersonName,
-                            style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 11,
-                                color: Colors.grey[500])),
-                      if (phone.isNotEmpty)
-                        Text(phone,
-                            style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 11,
-                                color: Colors.grey[500])),
-                    ],
-                  ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(statusLabel,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          displayStore,
                           style: TextStyle(
                               fontFamily: 'Cairo',
-                              fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: statusColor)),
+                              fontSize: 14,
+                              color: context.textPrimary),
+                        ),
+                        if (customerPersonName.isNotEmpty &&
+                            customerPersonName != displayStore)
+                          Text(customerPersonName,
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11,
+                                  color: context.textSecondary)),
+                        if (phone.isNotEmpty)
+                          Text(phone,
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11,
+                                  color: context.textSecondary)),
+                      ],
                     ),
-                    if (invoiceNum.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(invoiceNum,
-                          style: const TextStyle(
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(statusLabel,
+                            style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: statusColor)),
+                      ),
+                      if (invoiceNum.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(invoiceNum,
+                            style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 10,
+                                color: context.textHint)),
+                      ],
+                      if (createdAt != null)
+                        Text(
+                          '${createdAt.day}/${createdAt.month}/${createdAt.year}',
+                          style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 10,
-                              color: Colors.grey)),
+                              color: context.textHint),
+                        ),
                     ],
-                    if (createdAt != null)
-                      Text(
-                        '${createdAt.day}/${createdAt.month}/${createdAt.year}',
-                        style: const TextStyle(
+                  ),
+                ],
+              ),
+            ),
+
+            // ── المنتج ──
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              child: Row(
+                children: [
+                  Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                          color: statusColor, shape: BoxShape.circle)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(productName,
+                        style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 10,
-                            color: Colors.grey),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: context.textPrimary)),
+                  ),
+                  Builder(
+                    builder: (context) {
+                      final unitLabel =
+                          data['unit_label']?.toString().trim() ?? 'كرتون';
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text('$qty $unitLabel',
+                            style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: statusColor)),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            if (refundAmt > 0)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                child: Row(
+                  children: [
+                    const Icon(Icons.payments_outlined,
+                        size: 14, color: AppColors.primary),
+                    const SizedBox(width: 6),
+                    Text(
+                      'قيمة الاسترداد: ${refundAmt.toStringAsFixed(0)} ر.ي',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (orderId.isNotEmpty)
+                      Text(
+                        'اضغط لعرض الطلب الأصلي ↗',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 10.5,
+                          color: context.textHint,
+                        ),
                       ),
                   ],
                 ),
-              ],
-            ),
-          ),
-
-          // ── المنتج ──
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-            child: Row(
-              children: [
-                Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                        color: statusColor, shape: BoxShape.circle)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(productName,
-                      style: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700)),
-                ),
-                Builder(
-                  builder: (context) {
-                    final unitLabel =
-                        data['unit_label']?.toString().trim() ?? 'كرتون';
-                    return Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text('$qty $unitLabel',
-                          style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: statusColor)),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
+              ),
 // ── السبب ──
           if (reason.isNotEmpty)
             Padding(
@@ -570,7 +743,8 @@ class _ReturnCard extends ConsumerWidget {
             )
           else
             const SizedBox(height: 14),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -605,6 +779,7 @@ class _ReturnCard extends ConsumerWidget {
       {String? rejectionReason}) async {
     if (returnId.isEmpty) return;
 
+    final previousStatus = data['status']?.toString() ?? 'pending';
     HapticFeedback.mediumImpact();
 
     final messenger = ScaffoldMessenger.of(context);
@@ -621,6 +796,7 @@ class _ReturnCard extends ConsumerWidget {
             newStatus,
             rejectionReason: rejectionReason,
           );
+      ref.read(adminServiceProvider).invalidateStatsCache();
       ref.invalidate(adminStatsProvider);
       ref.invalidate(adminTodayStatsProvider);
       messenger.clearSnackBars();
@@ -641,7 +817,7 @@ class _ReturnCard extends ConsumerWidget {
       // في حال فشل الشبكة يتم استرجاع الحالة السابقة فوراً
       ref.read(adminReturnsPaginationProvider.notifier).updateLocally(
             returnId,
-            'pending',
+            previousStatus,
           );
       messenger.showSnackBar(SnackBar(
         content: Text('فشل الاتصال: $e',
@@ -677,42 +853,48 @@ class _RejectReasonDialogState extends State<_RejectReasonDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      backgroundColor: context.bgCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: const Text(
+      title: Text(
         'رفض طلب الإرجاع',
         style: TextStyle(
           fontFamily: 'Cairo',
           fontWeight: FontWeight.w800,
           fontSize: 16,
+          color: context.textPrimary,
         ),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'اكتب سبب الرفض ليظهر للتاجر في السجل والإشعار:',
-            style: TextStyle(fontFamily: 'Cairo', fontSize: 12),
+            style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 12,
+                color: context.textSecondary),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _reasonCtrl,
             maxLines: 2,
             textDirection: TextDirection.rtl,
-            style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+            style: TextStyle(
+                fontFamily: 'Cairo', fontSize: 13, color: context.textPrimary),
             decoration: InputDecoration(
               hintText:
                   'مثال: المنتج مستخدم / تلف سوء تخزين / مضت مهلة الإرجاع...',
-              hintStyle: const TextStyle(
+              hintStyle: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 11,
-                color: Colors.grey,
+                color: context.textHint,
               ),
               filled: true,
-              fillColor: const Color(0xFFF8FAFB),
+              fillColor: context.bgInput,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
+                borderSide: BorderSide(color: context.borderColor),
               ),
             ),
           ),
@@ -724,9 +906,9 @@ class _RejectReasonDialogState extends State<_RejectReasonDialog> {
             FocusScope.of(context).unfocus();
             Navigator.pop(context, null);
           },
-          child: const Text(
+          child: Text(
             'إلغاء',
-            style: TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+            style: TextStyle(fontFamily: 'Cairo', color: context.textSecondary),
           ),
         ),
         ElevatedButton(

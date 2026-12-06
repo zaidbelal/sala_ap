@@ -35,6 +35,63 @@ String formatFirestoreDate(dynamic value) {
       '${date.day.toString().padLeft(2, '0')}';
 }
 
+double _computeProductTotalStock(Map<String, dynamic> product) {
+  final rawVariants = product['variants'];
+  final hasVarList = rawVariants is List && rawVariants.isNotEmpty;
+  final double variantSum = hasVarList
+      ? rawVariants.whereType<Map>().fold<double>(
+          0.0, (sum, v) => sum + ((v['stock'] as num?)?.toDouble() ?? 0.0))
+      : 0.0;
+  final double baseStockVal = hasVarList
+      ? ((product['base_stock'] as num?)?.toDouble() ?? 0.0)
+      : ((product['base_stock'] as num?)?.toDouble() ??
+          (product['stock'] as num?)?.toDouble() ??
+          0.0);
+  return baseStockVal + variantSum;
+}
+
+({bool isExpired, bool isExpiringSoon}) _computeProductExpiry(
+    Map<String, dynamic> product) {
+  final dates = <DateTime>[];
+  void collect(dynamic raw) {
+    final formatted = formatFirestoreDate(raw);
+    if (formatted.isEmpty) return;
+    final parsed = DateTime.tryParse(formatted);
+    if (parsed != null) dates.add(parsed);
+  }
+
+  collect(product['expiry_date']);
+  final rawUnits = product['units'];
+  if (rawUnits is List) {
+    for (final u in rawUnits.whereType<Map>()) {
+      collect(u['expiry_date']);
+    }
+  }
+  final rawVariants = product['variants'];
+  if (rawVariants is List) {
+    for (final v in rawVariants.whereType<Map>()) {
+      collect(v['expiry_date']);
+      if (v['units'] is List) {
+        for (final vu in (v['units'] as List).whereType<Map>()) {
+          collect(vu['expiry_date']);
+        }
+      }
+    }
+  }
+
+  final now = DateTime.now();
+  bool isExpired = false;
+  bool isExpiringSoon = false;
+  for (final exp in dates) {
+    if (exp.isBefore(now)) {
+      isExpired = true;
+    } else if (exp.isBefore(now.add(const Duration(days: 30)))) {
+      isExpiringSoon = true;
+    }
+  }
+  return (isExpired: isExpired, isExpiringSoon: isExpiringSoon);
+}
+
 class DateInputFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
@@ -103,6 +160,8 @@ class _ProductsTabState extends ConsumerState<ProductsTab> {
   String _search = '';
   String? _filterCategoryId;
   String? _filterBrandId;
+  bool _onlyLowStock = false;
+  bool _onlyExpiring = false;
   String _adminSort =
       'default'; // default, bestSelling, lowStock, cheapest, expensive
   Timer? _searchDebounce;
@@ -347,6 +406,42 @@ class _ProductsTabState extends ConsumerState<ProductsTab> {
                 ],
                 onChanged: (v) => setState(() => _adminSort = v ?? 'default'),
               ),
+              const SizedBox(width: 8),
+              FilterChip(
+                label: Text(
+                  'نواقص المخزون',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _onlyLowStock ? Colors.white : Colors.orange[800],
+                  ),
+                ),
+                selected: _onlyLowStock,
+                selectedColor: Colors.orange,
+                backgroundColor: Colors.orange.withValues(alpha: 0.1),
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _onlyLowStock = v),
+              ),
+              const SizedBox(width: 6),
+              FilterChip(
+                label: Text(
+                  'قريب الانتهاء',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _onlyExpiring ? Colors.white : Colors.red[700],
+                  ),
+                ),
+                selected: _onlyExpiring,
+                selectedColor: Colors.red,
+                backgroundColor: Colors.red.withValues(alpha: 0.1),
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _onlyExpiring = v),
+              ),
             ],
           ),
         ),
@@ -398,6 +493,15 @@ class _ProductsTabState extends ConsumerState<ProductsTab> {
                   return false;
                 }
 
+                if (_onlyLowStock && _computeProductTotalStock(p) > 10) {
+                  return false;
+                }
+
+                if (_onlyExpiring) {
+                  final exp = _computeProductExpiry(p);
+                  if (!exp.isExpired && !exp.isExpiringSoon) return false;
+                }
+
                 // بحث شامل بالاسم المطبع أو الباركود (الأساسي والوحدات والأحجام)
                 if (_search.isNotEmpty) {
                   final normQuery = ArabicNormalizer.normalize(_search);
@@ -434,9 +538,8 @@ class _ProductsTabState extends ConsumerState<ProductsTab> {
                     ((b['sales_count'] as num?)?.toInt() ?? 0)
                         .compareTo((a['sales_count'] as num?)?.toInt() ?? 0));
               } else if (_adminSort == 'lowStock') {
-                filtered.sort((a, b) =>
-                    ((a['stock'] as num?)?.toDouble() ?? 0.0)
-                        .compareTo((b['stock'] as num?)?.toDouble() ?? 0.0));
+                filtered.sort((a, b) => _computeProductTotalStock(a)
+                    .compareTo(_computeProductTotalStock(b)));
               } else if (_adminSort == 'cheapest') {
                 filtered.sort((a, b) =>
                     ((a['price'] as num?)?.toDouble() ?? 0.0)
@@ -509,18 +612,44 @@ class _ProductsTabState extends ConsumerState<ProductsTab> {
                     onDelete: () async {
                       if (await confirmDelete(
                           context, filtered[i]['name'] ?? '')) {
-                        await ref
-                            .read(adminServiceProvider)
-                            .deleteProduct(filtered[i]['id'].toString());
-                        _reloadServerFilter();
+                        try {
+                          await ref
+                              .read(adminServiceProvider)
+                              .deleteProduct(filtered[i]['id'].toString());
+                          _reloadServerFilter();
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('فشل حذف المنتج: $e',
+                                    style: const TextStyle(fontFamily: 'Cairo')),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
+                        }
                       }
                     },
+                    onQuickEdit: () =>
+                        _showQuickEditDialog(context, ref, filtered[i]),
                     onEdit: () =>
                         _showEditSheet(context, ref, filtered[i], brandsList),
                     onToggleActive: (val) async {
-                      await ref.read(adminServiceProvider).updateProduct(
-                          filtered[i]['id'].toString(), {'is_active': val});
-                      _reloadServerFilter();
+                      try {
+                        await ref.read(adminServiceProvider).updateProduct(
+                            filtered[i]['id'].toString(), {'is_active': val});
+                        _reloadServerFilter();
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('فشل تحديث حالة المنتج: $e',
+                                  style: const TextStyle(fontFamily: 'Cairo')),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
                     },
                   );
                 },
@@ -530,6 +659,20 @@ class _ProductsTabState extends ConsumerState<ProductsTab> {
         ),
       ],
     );
+  }
+
+  Future<void> _showQuickEditDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> product,
+  ) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _QuickStockPriceDialog(product: product, ref: ref),
+    );
+    if (saved == true && mounted) {
+      _reloadServerFilter();
+    }
   }
 
   void _showEditSheet(BuildContext context, WidgetRef ref,
@@ -558,12 +701,14 @@ class _ProductTile extends StatelessWidget {
   final Map<String, dynamic> product;
   final String? brandName;
   final VoidCallback onDelete;
+  final VoidCallback onQuickEdit;
   final VoidCallback onEdit;
   final ValueChanged<bool> onToggleActive;
 
   const _ProductTile({
     required this.product,
     required this.onDelete,
+    required this.onQuickEdit,
     required this.onEdit,
     required this.onToggleActive,
     this.brandName,
@@ -573,25 +718,13 @@ class _ProductTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final imageUrl = product['image_url'] as String?;
     final price = (product['price'] as num?)?.toStringAsFixed(0) ?? '0';
-    final rawVariants = product['variants'];
-    final hasVarList = rawVariants is List && rawVariants.isNotEmpty;
-    final double variantSum = hasVarList
-        ? rawVariants.whereType<Map>().fold<double>(
-            0.0, (sum, v) => sum + ((v['stock'] as num?)?.toDouble() ?? 0.0))
-        : 0.0;
-    final double baseStockVal = hasVarList
-        ? ((product['base_stock'] as num?)?.toDouble() ?? 0.0)
-        : ((product['base_stock'] as num?)?.toDouble() ??
-            (product['stock'] as num?)?.toDouble() ??
-            0.0);
-    final double rawStock = baseStockVal + variantSum;
+    final double rawStock = _computeProductTotalStock(product);
     final bool isIntegerStock = (rawStock - rawStock.round()).abs() < 0.001;
     final stockStr = isIntegerStock
         ? rawStock.round().toString()
         : rawStock.toStringAsFixed(2);
     final stock = rawStock;
     final isActive = product['is_active'] as bool? ?? true;
-    final expiryDate = formatFirestoreDate(product['expiry_date']);
     final costPrice = (product['cost_price'] as num?)?.toDouble() ?? 0;
     final salePrice = (product['price'] as num?)?.toDouble() ?? 0;
     final profit = salePrice - costPrice;
@@ -609,17 +742,9 @@ class _ProductTile extends StatelessWidget {
             ? Colors.orange
             : Colors.red;
 
-    bool isExpiringSoon = false;
-    bool isExpired = false;
-    if (expiryDate.isNotEmpty) {
-      final exp = DateTime.tryParse(expiryDate);
-      if (exp != null) {
-        final now = DateTime.now();
-        isExpired = exp.isBefore(now);
-        isExpiringSoon =
-            !isExpired && exp.isBefore(now.add(const Duration(days: 30)));
-      }
-    }
+    final expState = _computeProductExpiry(product);
+    final isExpiringSoon = expState.isExpiringSoon;
+    final isExpired = expState.isExpired;
 
     final sizeDisplay =
         (product['size_text']?.toString().trim().isNotEmpty ?? false)
@@ -629,20 +754,20 @@ class _ProductTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgCard,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: !isActive
-              ? Colors.red.withValues(alpha: 0.2)
+              ? Colors.red.withValues(alpha: 0.25)
               : isExpired
-                  ? Colors.red.withValues(alpha: 0.2)
+                  ? Colors.red.withValues(alpha: 0.35)
                   : isExpiringSoon
-                      ? Colors.orange.withValues(alpha: 0.2)
-                      : Colors.transparent,
+                      ? Colors.orange.withValues(alpha: 0.35)
+                      : context.borderColor,
         ),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: context.shadowColor,
               blurRadius: 8,
               offset: const Offset(0, 3))
         ],
@@ -683,10 +808,11 @@ class _ProductTile extends StatelessWidget {
                           child: Text(product['name'] ?? '',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontFamily: 'Cairo',
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 14)),
+                                  fontSize: 14,
+                                  color: context.textPrimary)),
                         ),
                         if (!isActive)
                           _tag('متوقف', Colors.red)
@@ -782,9 +908,10 @@ class _ProductTile extends StatelessWidget {
             ],
           ),
           Container(
-            decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFB),
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
+            decoration: BoxDecoration(
+              color: context.bgInput,
+              borderRadius:
+                  const BorderRadius.vertical(bottom: Radius.circular(16)),
             ),
             child: Row(children: [
               _ActionBtn(
@@ -794,6 +921,13 @@ class _ProductTile extends StatelessWidget {
                 label: isActive ? 'نشط' : 'متوقف',
                 color: isActive ? Colors.green : Colors.grey,
                 onTap: () => onToggleActive(!isActive),
+              ),
+              _Divider(),
+              _ActionBtn(
+                icon: Icons.bolt_rounded,
+                label: 'سريع',
+                color: Colors.amber[800]!,
+                onTap: onQuickEdit,
               ),
               _Divider(),
               _ActionBtn(
@@ -1147,9 +1281,10 @@ class _AddProductBarState extends ConsumerState<AddProductBar> {
             padding:
                 EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
             child: Container(
-              decoration: const BoxDecoration(
-                color: Color(0xFFF5F7FA),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              decoration: BoxDecoration(
+                color: context.bgPage,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(24)),
               ),
               child: Column(
                 children: [
@@ -1158,7 +1293,7 @@ class _AddProductBarState extends ConsumerState<AddProductBar> {
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.grey[300],
+                      color: context.borderColor,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -1176,19 +1311,19 @@ class _AddProductBarState extends ConsumerState<AddProductBar> {
                               color: AppColors.primary, size: 20),
                         ),
                         const SizedBox(width: 10),
-                        const Text(
+                        Text(
                           'إضافة منتج جديد',
                           style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF1A1A2E),
+                            color: context.textPrimary,
                           ),
                         ),
                         const Spacer(),
                         IconButton(
-                          icon: const Icon(Icons.close_rounded,
-                              color: Colors.grey),
+                          icon: Icon(Icons.close_rounded,
+                              color: context.textHint),
                           onPressed: _loading
                               ? null
                               : () => Navigator.of(sheetContext).pop(),
@@ -1196,16 +1331,16 @@ class _AddProductBarState extends ConsumerState<AddProductBar> {
                       ],
                     ),
                   ),
-                  const Divider(height: 1),
+                  Divider(height: 1, color: context.borderColor),
                   Expanded(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(16),
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: context.bgCard,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Colors.grey.shade200),
+                          border: Border.all(color: context.borderColor),
                         ),
                         child: Column(
                           children: [
@@ -1223,13 +1358,13 @@ class _AddProductBarState extends ConsumerState<AddProductBar> {
                                   color: _imageBytes != null
                                       ? AppColors.primary
                                           .withValues(alpha: 0.04)
-                                      : const Color(0xFFF8FAFB),
+                                      : context.bgInput,
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
                                     color: _imageBytes != null
                                         ? AppColors.primary
                                             .withValues(alpha: 0.4)
-                                        : Colors.grey.withValues(alpha: 0.2),
+                                        : context.borderColor,
                                   ),
                                 ),
                                 child: Padding(
@@ -1665,7 +1800,7 @@ class _AddProductBarState extends ConsumerState<AddProductBar> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 13),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: context.bgCard,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
           ),
@@ -1735,13 +1870,14 @@ class _ManualDateField extends StatelessWidget {
       inputFormatters: [
         DateInputFormatter(),
       ],
-      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+      style: TextStyle(
+          fontFamily: 'Cairo', fontSize: 13, color: context.textPrimary),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(
+        hintStyle: TextStyle(
           fontFamily: 'Cairo',
           fontSize: 11,
-          color: Color(0xFFAAAAAA),
+          color: context.textHint,
         ),
         prefixIcon: IconButton(
           icon: Icon(icon, size: 16, color: AppColors.primary),
@@ -1749,7 +1885,7 @@ class _ManualDateField extends StatelessWidget {
           onPressed: () => _pickDate(context),
         ),
         filled: true,
-        fillColor: const Color(0xFFF8FAFB),
+        fillColor: context.bgInput,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         border: OutlineInputBorder(
@@ -1875,9 +2011,9 @@ class _ProductEditSheetState extends ConsumerState<_ProductEditSheet> {
       padding:
           EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Container(
-        decoration: const BoxDecoration(
-          color: Color(0xFFF5F7FA),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: context.bgPage,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1887,7 +2023,7 @@ class _ProductEditSheetState extends ConsumerState<_ProductEditSheet> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: context.borderColor,
                   borderRadius: BorderRadius.circular(2)),
             ),
             Padding(
@@ -1903,16 +2039,17 @@ class _ProductEditSheetState extends ConsumerState<_ProductEditSheet> {
                       color: AppColors.primary, size: 20),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Text('تعديل المنتج بالكامل',
                       style: TextStyle(
                           fontFamily: 'Cairo',
                           fontSize: 16,
-                          fontWeight: FontWeight.w800)),
+                          fontWeight: FontWeight.w800,
+                          color: context.textPrimary)),
                 ),
               ]),
             ),
-            const Divider(height: 20),
+            Divider(height: 20, color: context.borderColor),
             Flexible(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1920,8 +2057,9 @@ class _ProductEditSheetState extends ConsumerState<_ProductEditSheet> {
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.bgCard,
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: context.borderColor),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1962,10 +2100,9 @@ class _ProductEditSheetState extends ConsumerState<_ProductEditSheet> {
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFB),
+                              color: context.bgInput,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                  color: Colors.grey.withValues(alpha: 0.25)),
+                              border: Border.all(color: context.borderColor),
                             ),
                             child: Row(
                               children: [
@@ -2546,9 +2683,9 @@ class _QuickAddBrandSheetState extends ConsumerState<_QuickAddBrandSheet> {
             EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
         child: Container(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          decoration: BoxDecoration(
+            color: context.bgCard,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2557,7 +2694,7 @@ class _QuickAddBrandSheetState extends ConsumerState<_QuickAddBrandSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: context.borderColor,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -2574,17 +2711,18 @@ class _QuickAddBrandSheetState extends ConsumerState<_QuickAddBrandSheet> {
                         color: AppColors.primary, size: 20),
                   ),
                   const SizedBox(width: 10),
-                  const Text(
+                  Text(
                     'إضافة شركة جديدة سريعاً',
                     style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
+                      color: context.textPrimary,
                     ),
                   ),
                 ],
               ),
-              const Divider(height: 20),
+              Divider(height: 20, color: context.borderColor),
               GestureDetector(
                 onTap: _savingBrand
                     ? null
@@ -2601,9 +2739,9 @@ class _QuickAddBrandSheetState extends ConsumerState<_QuickAddBrandSheet> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFB),
+                    color: context.bgInput,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.grey.shade200),
+                    border: Border.all(color: context.borderColor),
                   ),
                   child: Row(
                     children: [
@@ -2703,6 +2841,323 @@ class _QuickAddBrandSheetState extends ConsumerState<_QuickAddBrandSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _QuickStockPriceDialog extends StatefulWidget {
+  final Map<String, dynamic> product;
+  final WidgetRef ref;
+  const _QuickStockPriceDialog({required this.product, required this.ref});
+
+  @override
+  State<_QuickStockPriceDialog> createState() => _QuickStockPriceDialogState();
+}
+
+class _QuickStockPriceDialogState extends State<_QuickStockPriceDialog> {
+  late final TextEditingController _priceCtrl;
+  late final TextEditingController _stockCtrl;
+  final List<TextEditingController> _varPriceCtrls = [];
+  final List<TextEditingController> _varStockCtrls = [];
+  late final List<Map<String, dynamic>> _variants;
+  late final double _oldBaseStock;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.product;
+    final price = (p['price'] as num?)?.toDouble() ?? 0.0;
+    _priceCtrl = TextEditingController(
+      text: price % 1 == 0 ? price.toInt().toString() : price.toString(),
+    );
+    final rawVars = p['variants'];
+    _variants = rawVars is List
+        ? rawVars.whereType<Map>().map((v) => Map<String, dynamic>.from(v)).toList()
+        : [];
+    _oldBaseStock = _variants.isNotEmpty
+        ? ((p['base_stock'] as num?)?.toDouble() ?? 0.0)
+        : ((p['base_stock'] as num?)?.toDouble() ??
+            (p['stock'] as num?)?.toDouble() ??
+            0.0);
+    _stockCtrl = TextEditingController(
+      text: _oldBaseStock % 1 == 0
+          ? _oldBaseStock.toInt().toString()
+          : _oldBaseStock.toString(),
+    );
+    for (final v in _variants) {
+      final vp = (v['price'] as num?)?.toDouble() ?? 0.0;
+      final vs = (v['stock'] as num?)?.toDouble() ?? 0.0;
+      _varPriceCtrls.add(TextEditingController(
+          text: vp % 1 == 0 ? vp.toInt().toString() : vp.toString()));
+      _varStockCtrls.add(TextEditingController(
+          text: vs % 1 == 0 ? vs.toInt().toString() : vs.toString()));
+    }
+  }
+
+  @override
+  void dispose() {
+    _priceCtrl.dispose();
+    _stockCtrl.dispose();
+    for (final c in _varPriceCtrls) {
+      c.dispose();
+    }
+    for (final c in _varStockCtrls) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final newPrice = double.tryParse(
+        ArabicNormalizer.normalizeDigits(_priceCtrl.text).trim());
+    if (newPrice == null || newPrice < 0) {
+      setState(() => _error = 'يرجى إدخال سعر بيع صحيح');
+      return;
+    }
+
+    final updates = <String, dynamic>{'price': newPrice};
+    if (_variants.isEmpty) {
+      final newStock = double.tryParse(
+          ArabicNormalizer.normalizeDigits(_stockCtrl.text).trim());
+      if (newStock == null || newStock < 0) {
+        setState(() => _error = 'يرجى إدخال كمية مخزون صحيحة');
+        return;
+      }
+      updates['base_stock_delta'] = newStock - _oldBaseStock;
+    } else {
+      final updatedVars = <Map<String, dynamic>>[];
+      for (var i = 0; i < _variants.length; i++) {
+        final v = Map<String, dynamic>.from(_variants[i]);
+        final oldVs = (v['stock'] as num?)?.toDouble() ?? 0.0;
+        final newVp = double.tryParse(
+                ArabicNormalizer.normalizeDigits(_varPriceCtrls[i].text)
+                    .trim()) ??
+            0.0;
+        final newVs = double.tryParse(
+                ArabicNormalizer.normalizeDigits(_varStockCtrls[i].text)
+                    .trim()) ??
+            0.0;
+        v['price'] = newVp < 0 ? 0.0 : newVp;
+        v['stock_delta'] = (newVs < 0 ? 0.0 : newVs) - oldVs;
+        updatedVars.add(v);
+      }
+      updates['variants'] = updatedVars;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await widget.ref
+          .read(adminServiceProvider)
+          .updateProduct(widget.product['id'].toString(), updates);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'تعذر الحفظ: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.product['name']?.toString() ?? 'المنتج';
+    return AlertDialog(
+      backgroundColor: context.bgCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Row(
+        children: [
+          const Icon(Icons.bolt_rounded, color: Colors.amber),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'تعديل سريع: $name',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: context.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _priceCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: const [ArabicDigitsInputFormatter()],
+              style: TextStyle(fontFamily: 'Cairo', color: context.textPrimary),
+              decoration: InputDecoration(
+                labelText: 'سعر البيع الأساسي (ر.ي)',
+                labelStyle: TextStyle(
+                    fontFamily: 'Cairo', color: context.textSecondary),
+                filled: true,
+                fillColor: context.bgInput,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: context.borderColor),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_variants.isEmpty)
+              TextField(
+                controller: _stockCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [ArabicDigitsInputFormatter()],
+                style:
+                    TextStyle(fontFamily: 'Cairo', color: context.textPrimary),
+                decoration: InputDecoration(
+                  labelText: 'المخزون الحالي (كرتون)',
+                  labelStyle: TextStyle(
+                      fontFamily: 'Cairo', color: context.textSecondary),
+                  filled: true,
+                  fillColor: context.bgInput,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: context.borderColor),
+                  ),
+                ),
+              )
+            else ...[
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  'مخزون وأسعار الأحجام (${_variants.length})',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: context.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (var i = 0; i < _variants.length; i++) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _variants[i]['label']?.toString() ?? 'حجم ${i + 1}',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: context.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _varPriceCtrls[i],
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              inputFormatters: const [
+                                ArabicDigitsInputFormatter()
+                              ],
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12.5,
+                                  color: context.textPrimary),
+                              decoration: InputDecoration(
+                                labelText: 'السعر',
+                                filled: true,
+                                fillColor: context.bgInput,
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _varStockCtrls[i],
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              inputFormatters: const [
+                                ArabicDigitsInputFormatter()
+                              ],
+                              style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12.5,
+                                  color: context.textPrimary),
+                              decoration: InputDecoration(
+                                labelText: 'المخزون',
+                                filled: true,
+                                fillColor: context.bgInput,
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!,
+                  style: const TextStyle(
+                      fontFamily: 'Cairo', color: Colors.red, fontSize: 12)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: Text('إلغاء',
+              style:
+                  TextStyle(fontFamily: 'Cairo', color: context.textSecondary)),
+        ),
+        ElevatedButton(
+          onPressed: _saving ? null : _save,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          child: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('حفظ سريع',
+                  style: TextStyle(
+                      fontFamily: 'Cairo', fontWeight: FontWeight.w700)),
+        ),
+      ],
     );
   }
 }

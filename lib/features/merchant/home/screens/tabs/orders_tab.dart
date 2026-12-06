@@ -342,39 +342,49 @@ class _OrdersList extends StatelessWidget {
       color: AppColors.primary,
       onRefresh:
           onRefresh, // 👈 استدعاء التحديث الحقيقي وليس تحميل الصفحات القديمة
-      child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(
-            parent: BouncingScrollPhysics()),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-        itemCount: (orders.isEmpty ? 1 : orders.length) +
-            (showPaginationButton ? 1 : 0),
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (context, i) {
-          if (orders.isEmpty && i == 0) {
-            return _EmptyState(emptyType: emptyType);
-          }
-          if (i >= orders.length) {
-            return Center(
-              child: TextButton.icon(
-                onPressed: isLoadingMore ? null : onLoadMore,
-                icon: isLoadingMore
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.expand_more_rounded),
-                label: Text(loadMoreError ?? 'تحميل الطلبات الأقدم'),
+      child: orders.isEmpty
+          ? LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics()),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 80),
+                    child: _EmptyState(emptyType: emptyType),
+                  ),
+                ),
               ),
-            );
-          }
-          return _TappableCard(
-            key: ValueKey(orders[i]['id']?.toString() ?? '$i'),
-            order: orders[i],
-            onTap: () => _openOrder(context, orders[i]),
-          );
-        },
-      ),
+            )
+          : ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics()),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+              itemCount: orders.length + (showPaginationButton ? 1 : 0),
+              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              itemBuilder: (context, i) {
+                if (i >= orders.length) {
+                  return Center(
+                    child: TextButton.icon(
+                      onPressed: isLoadingMore ? null : onLoadMore,
+                      icon: isLoadingMore
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.expand_more_rounded),
+                      label: Text(loadMoreError ?? 'تحميل الطلبات الأقدم'),
+                    ),
+                  );
+                }
+                return _TappableCard(
+                  key: ValueKey(orders[i]['id']?.toString() ?? '$i'),
+                  order: orders[i],
+                  onTap: () => _openOrder(context, orders[i]),
+                );
+              },
+            ),
     );
   }
 }

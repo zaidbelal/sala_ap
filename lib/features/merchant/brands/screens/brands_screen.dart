@@ -64,7 +64,7 @@ class BrandsScreen extends ConsumerWidget {
                           child: const Padding(
                             padding: EdgeInsets.all(10),
                             child: Icon(
-                              Icons.arrow_forward_ios_rounded,
+                              Icons.arrow_back_ios_new_rounded,
                               size: 18,
                               color: AppColors.primary,
                             ),

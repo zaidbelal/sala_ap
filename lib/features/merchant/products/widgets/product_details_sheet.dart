@@ -8,6 +8,7 @@ import '../services/products_service.dart';
 import 'package:wissal/core/models/product_unit.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/services/image_precache_service.dart';
+import '../../../../core/utils/arabic_normalizer.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
 class ProductDetailsSheet extends ConsumerStatefulWidget {
@@ -159,6 +160,141 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
       _qty = _qtyForIndex(newIndex);
       _selectedUnit = _unitForIndex(newIndex);
     });
+  }
+
+  int _computeMaxAddableFor(ProductVariant? v, ProductUnit? unit) {
+    final isBaseVariant = v == null || v.id == 'base_default';
+    final effectiveVariant = isBaseVariant ? null : v;
+    final availableStock = v?.stock ?? widget.product.baseStock;
+    if (availableStock <= 0) return 0;
+
+    final cartonCap = v?.itemsPerCarton ?? widget.product.itemsPerCarton ?? 1;
+    final safeCap = cartonCap > 0 ? cartonCap : 1;
+    final unitQty = (unit?.qty ?? safeCap) > 0 ? (unit?.qty ?? safeCap) : 1;
+
+    double usedCartons = 0.0;
+    for (final cItem in ref.read(cartProvider).values) {
+      if (cItem.product.id == widget.product.id &&
+          (cItem.selectedVariant?.id ?? '') == (effectiveVariant?.id ?? '')) {
+        final cCap = cItem.selectedVariant?.itemsPerCarton ??
+            cItem.product.itemsPerCarton ??
+            1;
+        final uQty = cItem.selectedUnit?.qty ?? cCap;
+        usedCartons += (cItem.quantity * uQty) / (cCap > 0 ? cCap : 1);
+      }
+    }
+
+    final remainingCartons =
+        (availableStock - usedCartons).clamp(0.0, availableStock);
+    return ((remainingCartons * safeCap) / unitQty).floor().clamp(0, 999);
+  }
+
+  Future<void> _showManualQtyDialog(
+    int pageIndex,
+    ProductVariant? v,
+    ProductUnit? pageUnit,
+    int currentPageQty,
+  ) async {
+    HapticFeedback.mediumImpact();
+    final ctrl = TextEditingController(text: '$currentPageQty');
+    final unitLabel = pageUnit?.label ?? 'كرتون';
+    final result = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        backgroundColor: ctx.bgCard,
+        title: Text(
+          'تحديد الكمية ($unitLabel)',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: ctx.textPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textAlign: TextAlign.center,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) {
+            final clean = ArabicNormalizer.normalizeDigits(ctrl.text).trim();
+            final val = int.tryParse(clean);
+            FocusScope.of(ctx).unfocus();
+            Navigator.pop(ctx, (val != null && val > 0) ? val : null);
+          },
+          inputFormatters: [
+            TextInputFormatter.withFunction((_, newVal) {
+              final digits = ArabicNormalizer.normalizeDigits(newVal.text)
+                  .replaceAll(RegExp(r'[^0-9]'), '');
+              return TextEditingValue(
+                text: digits,
+                selection: TextSelection.collapsed(offset: digits.length),
+              );
+            }),
+            LengthLimitingTextInputFormatter(4),
+          ],
+          style: const TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 26,
+            fontWeight: FontWeight.w900,
+            color: AppColors.primary,
+          ),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: ctx.bgInput,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+            ),
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              FocusScope.of(ctx).unfocus();
+              Navigator.pop(ctx);
+            },
+            child: const Text('إلغاء',
+                style: TextStyle(fontFamily: 'Cairo', color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () {
+              final clean = ArabicNormalizer.normalizeDigits(ctrl.text).trim();
+              final val = int.tryParse(clean);
+              FocusScope.of(ctx).unfocus();
+              Navigator.pop(ctx, (val != null && val > 0) ? val : null);
+            },
+            child: const Text('تأكيد',
+                style:
+                    TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result != null && result > 0 && mounted) {
+      final maxUnits = _computeMaxAddableFor(v, pageUnit);
+      if (maxUnits <= 0) return;
+      final next = result > maxUnits ? maxUnits : result;
+      setState(() {
+        if (widget.product.hasVariants) {
+          _variantQtys[pageIndex] = next;
+          if (pageIndex == _variantIndex) _qty = next;
+        } else {
+          _qty = next;
+        }
+      });
+    }
   }
 
   void _addToCart() {
@@ -708,20 +844,26 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
                   }
                 },
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  transitionBuilder: (child, anim) =>
-                      ScaleTransition(scale: anim, child: child),
-                  child: Text(
-                    '$pageQty',
-                    key: ValueKey('${pageIndex}_$pageQty'),
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 28,
-                      fontWeight: FontWeight.w900,
-                      color: context.textPrimary,
+              GestureDetector(
+                onTap: currentStock > 0
+                    ? () => _showManualQtyDialog(pageIndex, v, pageUnit, pageQty)
+                    : null,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    transitionBuilder: (child, anim) =>
+                        ScaleTransition(scale: anim, child: child),
+                    child: Text(
+                      '$pageQty',
+                      key: ValueKey('${pageIndex}_$pageQty'),
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: context.textPrimary,
+                      ),
                     ),
                   ),
                 ),
@@ -729,13 +871,7 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
               _QtyBtn(
                 icon: Icons.add_rounded,
                 onTap: () {
-                  final cartonCap =
-                      (v?.itemsPerCarton ?? product.itemsPerCarton ?? 1)
-                          .clamp(1, 9999);
-                  final unitQty = (pageUnit?.qty ?? cartonCap).clamp(1, 9999);
-                  final maxUnits = ((currentStock * cartonCap) / unitQty)
-                      .floor()
-                      .clamp(1, 999);
+                  final maxUnits = _computeMaxAddableFor(v, pageUnit);
                   if (currentStock > 0 && pageQty < maxUnits) {
                     setState(() {
                       final next = pageQty + 1;
@@ -746,6 +882,8 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
                         _qty = next;
                       }
                     });
+                  } else {
+                    HapticFeedback.heavyImpact();
                   }
                 },
                 filled: true,

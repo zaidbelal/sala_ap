@@ -81,6 +81,8 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
   bool _isEditingPrice = false;
   bool _isEditingName = false;
   String _selectedUnitLabel = 'حبة';
+  double _selectedUnitMultiplier = 1.0;
+  double _pieceBasePrice = 0.0;
   double _baseWholesalePiecePrice = 0.0;
 
   final _priceController = TextEditingController();
@@ -130,13 +132,39 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     });
   }
 
+  Barcode? _pickBestBarcode(BarcodeCapture capture) {
+    final list = capture.barcodes
+        .where((b) => (b.rawValue ?? '').trim().isNotEmpty)
+        .toList();
+    if (list.isEmpty) return null;
+    if (list.length == 1) return list.first;
+    final size = capture.size;
+    if (size.width <= 0 || size.height <= 0) return list.first;
+
+    double distSq(Barcode b) {
+      final c = b.corners;
+      if (c.isEmpty) return double.infinity;
+      var sx = 0.0, sy = 0.0;
+      for (final p in c) {
+        sx += p.dx;
+        sy += p.dy;
+      }
+      final cx = sx / c.length / size.width - 0.5;
+      final cy = sy / c.length / size.height - 0.5;
+      return cx * cx + cy * cy;
+    }
+
+    list.sort((a, b) => distSq(a).compareTo(distSq(b)));
+    return list.first;
+  }
+
   /// 🔊 معالجة اكتشاف الباركود اللحظية مع الصوت الموحد والتسعير الذكي
   Future<void> _handleBarcodeDetected(BarcodeCapture capture) async {
     if (_isProcessing || _isScanningPaused || _matchedProduct != null || _scannedBarcode != null) {
       return;
     }
 
-    final rawBarcode = capture.barcodes.firstOrNull?.rawValue?.trim();
+    final rawBarcode = _pickBestBarcode(capture)?.rawValue?.trim();
     if (rawBarcode == null || rawBarcode.isEmpty) return;
 
     final cleanCode = BarcodeScannerScreen.cleanBarcode(rawBarcode);
@@ -181,6 +209,8 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       _isSavedMerchantProduct = false;
       _scannedBarcode = cleanCode;
       _selectedUnitLabel = 'حبة';
+      _selectedUnitMultiplier = 1.0;
+      _pieceBasePrice = _unitPrice;
       _priceController.text = _unitPrice.toStringAsFixed(0);
       _quantity = 1.0;
       _quantityController.text = '1';
@@ -201,6 +231,8 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
         _customNameController.text = savedName;
         _storedRetailPrice = savedPrice;
         _unitPrice = savedPrice;
+        _pieceBasePrice = savedPrice;
+        _selectedUnitMultiplier = 1.0;
         _priceController.text = savedPrice.toStringAsFixed(0);
         _isFirstTimePrice = false;
         _isEditingPrice = false;
@@ -219,6 +251,8 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
         _priceController.clear();
         _storedRetailPrice = 0.0;
         _unitPrice = 0.0;
+        _pieceBasePrice = 0.0;
+        _selectedUnitMultiplier = 1.0;
         _isFirstTimePrice = true;
         _isEditingPrice = true;
         _isEditingName = true;
@@ -244,8 +278,11 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       suggested = double.parse(suggested.toStringAsFixed(0));
     }
     setState(() {
-      _unitPrice = suggested;
-      _priceController.text = suggested.toStringAsFixed(0);
+      _pieceBasePrice = suggested;
+      final safeMult =
+          _selectedUnitMultiplier > 0 ? _selectedUnitMultiplier : 1.0;
+      _unitPrice = suggested * safeMult;
+      _priceController.text = _unitPrice.toStringAsFixed(0);
     });
     HapticFeedback.selectionClick();
   }
@@ -259,6 +296,9 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
     if (current < 0) current = 0;
     setState(() {
       _unitPrice = current;
+      final safeMult =
+          _selectedUnitMultiplier > 0 ? _selectedUnitMultiplier : 1.0;
+      _pieceBasePrice = current / safeMult;
       _priceController.text = current.toStringAsFixed(0);
     });
     HapticFeedback.selectionClick();
@@ -267,15 +307,18 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
   /// تغيير الوحدة (حبة / درزن / كرتون)
   void _selectUnit(String label, double priceMultiplier) {
     setState(() {
-      _selectedUnitLabel = label;
-      final basePrice = double.tryParse(
-              ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
-          _unitPrice;
-      if (priceMultiplier == 1.0) {
-        _unitPrice = _storedRetailPrice > 0 ? _storedRetailPrice : basePrice;
-      } else {
-        _unitPrice = basePrice * priceMultiplier;
+      if (_pieceBasePrice <= 0) {
+        final typed = double.tryParse(
+                ArabicNormalizer.normalizeDigits(_priceController.text).trim()) ??
+            _unitPrice;
+        final safeDivisor =
+            _selectedUnitMultiplier > 0 ? _selectedUnitMultiplier : 1.0;
+        _pieceBasePrice =
+            _storedRetailPrice > 0 ? _storedRetailPrice : (typed / safeDivisor);
       }
+      _selectedUnitLabel = label;
+      _selectedUnitMultiplier = priceMultiplier;
+      _unitPrice = _pieceBasePrice * priceMultiplier;
       _priceController.text = _unitPrice.toStringAsFixed(0);
     });
     HapticFeedback.selectionClick();
@@ -323,18 +366,23 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
 
     // حفظ السعر والصنف للاستخدام المستقبلي الدائم
     if (_saveForFuture) {
+      final piecePriceToSave = _selectedUnitMultiplier > 1.0
+          ? (_pieceBasePrice > 0
+              ? _pieceBasePrice
+              : (parsedPrice / _selectedUnitMultiplier))
+          : parsedPrice;
       if (_matchedProduct != null && merchantId.isNotEmpty) {
         await LedgerService.saveRetailPrice(
           merchantId: merchantId,
           productId: _matchedProduct!.id,
-          price: parsedPrice,
+          price: piecePriceToSave,
         );
       } else if (_scannedBarcode != null) {
         await LedgerService.saveCustomProduct(
           merchantId: merchantId,
           barcode: _scannedBarcode!,
           name: name,
-          price: parsedPrice,
+          price: piecePriceToSave,
         );
       }
     }
@@ -375,6 +423,9 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       _customNameController.clear();
       _quantity = 1.0;
       _quantityController.text = '1';
+      _selectedUnitLabel = 'حبة';
+      _selectedUnitMultiplier = 1.0;
+      _pieceBasePrice = 0.0;
       _isEditingPrice = false;
       _isEditingName = false;
       _isScanningPaused = false;
@@ -394,6 +445,9 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
       _customNameController.clear();
       _quantity = 1.0;
       _quantityController.text = '1';
+      _selectedUnitLabel = 'حبة';
+      _selectedUnitMultiplier = 1.0;
+      _pieceBasePrice = 0.0;
       _isEditingPrice = false;
       _isEditingName = false;
       _isScanningPaused = false;
@@ -432,6 +486,64 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
                   child: MobileScanner(
                     controller: _scannerController,
                     onDetect: _handleBarcodeDetected,
+                    errorBuilder: (ctx, error, child) {
+                      final isPerm = error.errorCode ==
+                          MobileScannerErrorCode.permissionDenied;
+                      return Container(
+                        color: Colors.black,
+                        padding: const EdgeInsets.symmetric(horizontal: 28),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(20),
+                              decoration: BoxDecoration(
+                                color: Colors.red.withValues(alpha: 0.14),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.videocam_off_rounded,
+                                color: Colors.redAccent,
+                                size: 46,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              isPerm
+                                  ? 'لم يتم منح إذن الكاميرا.\nفعّله من إعدادات الهاتف ثم أعد المحاولة.'
+                                  : 'تعذّر تشغيل الكاميرا، يرجى المحاولة مرة أخرى.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                height: 1.7,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            ElevatedButton.icon(
+                              onPressed: () => _scannerController.start(),
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text(
+                                'إعادة المحاولة',
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF27AE60),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
 
@@ -1310,7 +1422,12 @@ class _BarcodeDebtScannerSheetState extends State<BarcodeDebtScannerSheet>
             onChanged: (val) {
               final parsed = double.tryParse(ArabicNormalizer.normalizeDigits(val).trim());
               if (parsed != null && parsed > 0) {
-                setState(() => _unitPrice = parsed);
+                setState(() {
+                  _unitPrice = parsed;
+                  final safeMult =
+                      _selectedUnitMultiplier > 0 ? _selectedUnitMultiplier : 1.0;
+                  _pieceBasePrice = parsed / safeMult;
+                });
               }
             },
           ),

@@ -68,6 +68,27 @@ class OrdersService {
     });
   }
 
+  /// إبلاغ الإدارة بتعذر التسليم أو وجود مشكلة ميدانية من قبل السائق
+  static Future<void> reportDeliveryIssue({
+    required String orderId,
+    required String reason,
+    String? notes,
+  }) async {
+    final cleanOrderId = orderId.trim();
+    if (cleanOrderId.isEmpty) throw ArgumentError('معرّف الطلب غير صالح');
+
+    final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+        .httpsCallable('reportDeliveryIssue',
+            options:
+                HttpsCallableOptions(timeout: const Duration(seconds: 15)));
+
+    await callable.call({
+      'orderId': cleanOrderId,
+      'reason': reason.trim(),
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+    });
+  }
+
 // ════════════════════════════════════════
 // تقديم طلب جديد (عبر السيرفر حصراً)
 // ════════════════════════════════════════

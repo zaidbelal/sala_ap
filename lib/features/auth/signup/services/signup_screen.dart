@@ -170,13 +170,15 @@ class _SignupScreenState extends ConsumerState<SignupScreen>
                         // ── العنوان ──
                         Text(
                           'مرحباً بك في وصًال 🎉',
-                          style: AppTextStyles.headlineMedium,
+                          style: AppTextStyles.headlineMedium.copyWith(
+                            color: context.textPrimary,
+                          ),
                         ),
                         const SizedBox(height: 6),
                         Text(
                           'أنشئ حسابك وابدأ الطلب الآن',
                           style: AppTextStyles.bodyMedium.copyWith(
-                            color: AppColors.grey700,
+                            color: context.textSecondary,
                           ),
                         ),
 
@@ -186,7 +188,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen>
                         Text(
                           'أدخل رقم الهاتف',
                           style: AppTextStyles.labelMedium.copyWith(
-                            color: AppColors.grey700,
+                            color: context.textSecondary,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -254,9 +256,13 @@ class _SignupScreenState extends ConsumerState<SignupScreen>
                           decoration: BoxDecoration(
                             gradient: _isPhoneValid
                                 ? AppColors.primaryGradient
-                                : const LinearGradient(colors: [
-                                    Color(0xFFE0E0E0),
-                                    Color(0xFFE0E0E0),
+                                : LinearGradient(colors: [
+                                    context.isDark
+                                        ? context.bgInput
+                                        : const Color(0xFFE0E0E0),
+                                    context.isDark
+                                        ? context.bgInput
+                                        : const Color(0xFFE0E0E0),
                                   ]),
                             borderRadius: AppRadius.lgAll,
                             boxShadow: _isPhoneValid ? AppShadows.button : [],

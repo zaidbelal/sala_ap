@@ -12,6 +12,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../../products/services/products_service.dart';
 import 'package:wissal/core/services/app_cache.dart';
 import 'package:wissal/core/services/catalog_service.dart';
+import 'package:wissal/core/services/image_precache_service.dart';
 import 'package:wissal/core/utils/arabic_normalizer.dart';
 
 class QuickAddSheet extends ConsumerStatefulWidget {
@@ -122,19 +123,27 @@ class _QuickAddSheetState extends ConsumerState<QuickAddSheet> {
 
   void _filter() {
     final q = ArabicNormalizer.normalize(_searchCtrl.text);
+    final tokens = ArabicNormalizer.tokenize(_searchCtrl.text);
     final rawQ = ArabicNormalizer.normalizeDigits(_searchCtrl.text).trim();
 
     setState(() {
       _filtered = q.isEmpty
           ? _products
           : _products.where((p) {
-              final productName = ArabicNormalizer.normalize(p.name);
-              if (productName.contains(q)) return true;
-              if (rawQ.isNotEmpty && (p.barcode ?? '').contains(rawQ)) {
+              if (tokens.isNotEmpty) {
+                if (ArabicNormalizer.matches(p.name, tokens)) return true;
+              } else {
+                if (ArabicNormalizer.normalize(p.name).contains(q)) return true;
+              }
+              if (rawQ.isNotEmpty &&
+                  ((p.barcode ?? '').contains(rawQ) ||
+                      p.allBarcodes.any((b) => b.contains(rawQ)))) {
                 return true;
               }
               return p.variants.any((v) =>
-                  ArabicNormalizer.normalize(v.label).contains(q) ||
+                  (tokens.isNotEmpty
+                      ? ArabicNormalizer.matches(v.label, tokens)
+                      : ArabicNormalizer.normalize(v.label).contains(q)) ||
                   (rawQ.isNotEmpty && (v.barcode ?? '').contains(rawQ)));
             }).toList();
     });
@@ -441,6 +450,7 @@ class _ProductTileState extends ConsumerState<_ProductTile> {
                     ? ClipRRect(
                         borderRadius: AppRadius.mdAll,
                         child: CachedNetworkImage(
+                          cacheManager: ImagePrecacheService.instance.cacheManager,
                           imageUrl: activeImg,
                           fit: BoxFit.cover,
                           memCacheWidth: 200,
@@ -580,7 +590,7 @@ class _ProductTileState extends ConsumerState<_ProductTile> {
               ),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onDoubleTap: _showManualQtyDialog,
+                onTap: _showManualQtyDialog,
                 child: Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

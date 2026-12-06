@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import '../constants/app_colors.dart';
+import '../constants/app_adaptive_colors.dart';
 
 class DigitalSignatureDialog extends StatefulWidget {
   final String orderId;
@@ -126,13 +127,13 @@ class _DigitalSignatureDialogState extends State<DigitalSignatureDialog> {
       if (mounted) {
         Navigator.of(context).pop(signatureUrl);
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _isSaving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('تعذر اعتماد التوقيع: $e',
-                style: const TextStyle(fontFamily: 'Cairo')),
+          const SnackBar(
+            content: Text('تعذر حفظ التوقيع، يرجى المحاولة مرة أخرى',
+                style: TextStyle(fontFamily: 'Cairo')),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
           ),
@@ -143,9 +144,13 @@ class _DigitalSignatureDialogState extends State<DigitalSignatureDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
     return PopScope(
         canPop: !_isSaving,
         child: AlertDialog(
+          backgroundColor: context.bgCard,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
           title: Row(
@@ -153,7 +158,7 @@ class _DigitalSignatureDialogState extends State<DigitalSignatureDialog> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
+                  color: AppColors.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(Icons.draw_rounded,
@@ -164,55 +169,65 @@ class _DigitalSignatureDialogState extends State<DigitalSignatureDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'التوقيع الرقمي للاستلام',
                       style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800),
+                        fontFamily: 'Cairo',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: context.textPrimary,
+                      ),
                     ),
                     Text(
                       widget.merchantName,
-                      style: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 12,
-                          color: Colors.grey),
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        color: context.textSecondary,
+                      ),
                     ),
                   ],
                 ),
               ),
             ],
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'اطلب من التاجر / المستلم التوقيع بإصبعه داخل المربع أدناه لتأكيد استلام الطلب رسمياً:',
-                style: TextStyle(
-                    fontFamily: 'Cairo', fontSize: 12, color: Colors.black87),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                height: 180,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFAFAFA),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey.shade300, width: 1.5),
+          content: SizedBox(
+            width: screenWidth,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'اطلب من التاجر / المستلم التوقيع بإصبعه داخل المربع أدناه لتأكيد استلام الطلب رسمياً:',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: context.textSecondary,
+                  ),
                 ),
-                child: GestureDetector(
-                  onPanStart: _onPanStart,
-                  onPanUpdate: _onPanUpdate,
-                  child: ClipRRect(
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  height: 220,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFAFAFA),
                     borderRadius: BorderRadius.circular(16),
-                    child: CustomPaint(
-                      painter: _SignaturePainter(strokes: _strokes),
-                      size: const Size(double.infinity, 180),
+                    border:
+                        Border.all(color: context.borderColor, width: 1.5),
+                  ),
+                  child: GestureDetector(
+                    onPanStart: _onPanStart,
+                    onPanUpdate: _onPanUpdate,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: CustomPaint(
+                        painter: _SignaturePainter(strokes: _strokes),
+                        size: const Size(double.infinity, 220),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
             TextButton.icon(

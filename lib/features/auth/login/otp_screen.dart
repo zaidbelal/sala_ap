@@ -552,7 +552,9 @@ class _OtpScreenState extends ConsumerState<OtpScreen>
                             child: Column(
                               children: [
                                 Text('أدخل رمز التحقق',
-                                    style: AppTextStyles.headlineSmall),
+                                    style: AppTextStyles.headlineSmall.copyWith(
+                                      color: context.textPrimary,
+                                    )),
                                 const SizedBox(height: 8),
                                 RichText(
                                   textAlign: TextAlign.center,

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:wissal/core/constants/app_colors.dart';
 import 'package:wissal/core/services/local_storage.dart';
+import '../widgets/driver_actions_helper.dart';
+import '../widgets/driver_route_map_sheet.dart';
 import '../widgets/new_order_sheet.dart';
 import 'driver_order_detail_screen.dart';
 import 'driver_stats_screen.dart';
@@ -27,14 +29,19 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   bool _sheetOpen = false;
+  bool _isAvailable = true;
   final db = FirebaseFirestore.instance;
+
+  final List<Map<String, dynamic>> _newOrderQueue = [];
+  final Set<String> _declinedOrderIds = {};
+  final Map<String, String> _cachedSignatures = {};
+  ProviderSubscription? _ordersSubscription;
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 2, vsync: this);
     final initialOrders = ref.read(realtimeConfirmedOrdersProvider);
-    bool initialSeeded = initialOrders.isNotEmpty;
     final Set<String> knownOrderIds = {
       for (final order in initialOrders)
         if ((order['id']?.toString() ?? '').isNotEmpty) order['id'].toString(),
@@ -42,17 +49,12 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     _ordersSubscription = ref.listenManual<List<Map<String, dynamic>>>(
       realtimeConfirmedOrdersProvider,
       (prev, next) {
-        if (!initialSeeded) {
-          for (final order in next) {
-            final id = order['id']?.toString() ?? '';
-            if (id.isNotEmpty) knownOrderIds.add(id);
-          }
-          initialSeeded = true;
-          return;
-        }
+        if (!_isAvailable) return;
         final newOrders = next.where((e) {
           final id = e['id']?.toString() ?? '';
-          return id.isNotEmpty && !knownOrderIds.contains(id);
+          return id.isNotEmpty &&
+              !knownOrderIds.contains(id) &&
+              !_declinedOrderIds.contains(id);
         }).toList();
 
         for (final order in newOrders) {
@@ -76,14 +78,12 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     super.dispose();
   }
 
-// ══ استقبال طلب جديد من RealtimeHub مع طابور معالجة محكوم السعة ══
-  final List<Map<String, dynamic>> _newOrderQueue = [];
-
+  // ══ استقبال طلب جديد من RealtimeHub مع طابور معالجة محكوم السعة ══
   void _onNewOrder(String orderId, Map<String, dynamic> data) {
-    if (!mounted) return;
+    if (!mounted || !_isAvailable) return;
     _newOrderQueue.removeWhere((item) => item['id'] == orderId);
     if (_newOrderQueue.length >= 10) {
-      _newOrderQueue.removeAt(0); // منع تضخم الطابور غير المحدود
+      _newOrderQueue.removeAt(0);
     }
     _newOrderQueue.add({'id': orderId, 'data': data});
     if (!_sheetOpen) {
@@ -92,8 +92,18 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   }
 
   Future<void> _processNextOrderInQueue() async {
-    if (!mounted || _newOrderQueue.isEmpty) return;
+    if (!mounted || _newOrderQueue.isEmpty || !_isAvailable) return;
     if (_sheetOpen) return;
+
+    // إذا كان السائق في شاشة فرعية (التفاصيل/الإحصائيات/السجل)، ننتظر عودته للشاشة الرئيسية
+    final isTopRoute = ModalRoute.of(context)?.isCurrent ?? true;
+    if (!isTopRoute) {
+      Future.delayed(
+        const Duration(seconds: 2),
+        _processNextOrderInQueue,
+      );
+      return;
+    }
 
     _sheetOpen = true;
     final next = _newOrderQueue.removeAt(0);
@@ -109,12 +119,13 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
 
       if (accepted == true && mounted) {
         await _acceptOrder(orderId, data);
+      } else {
+        _declinedOrderIds.add(orderId);
       }
     } catch (_) {
-      // تجاهل أي خطأ مؤقت لضمان عدم تعليق طابور السائق نهائياً
     } finally {
       _sheetOpen = false;
-      if (mounted && _newOrderQueue.isNotEmpty) {
+      if (mounted && _newOrderQueue.isNotEmpty && _isAvailable) {
         Future.delayed(
           const Duration(milliseconds: 250),
           _processNextOrderInQueue,
@@ -122,8 +133,6 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       }
     }
   }
-
-  ProviderSubscription? _ordersSubscription;
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +144,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       body: SafeArea(
         child: Column(
           children: [
-            _buildHeader(shippedOrders.length),
+            _buildHeader(shippedOrders),
             _buildTabBar(confirmedOrders.length, shippedOrders.length),
             Expanded(
               child: TabBarView(
@@ -167,10 +176,11 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   }
 
   // ══ الهيدر ══
-  Widget _buildHeader(int activeCount) {
+  Widget _buildHeader(List<Map<String, dynamic>> shippedOrders) {
+    final activeCount = shippedOrders.length;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF1B5E20), Color(0xFF1B8E3D), Color(0xFF25C25A)],
@@ -186,114 +196,184 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         children: [
-          // ── أيقونة المندوب ──
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Icon(Icons.delivery_dining_rounded,
-                color: Colors.white, size: 28),
-          ),
-          const SizedBox(width: 14),
-
-          // ── الاسم والحالة ──
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'مرحباً ${AppStorage.userName ?? 'المندوب'} 👋',
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
+          Row(
+            children: [
+              // ── أيقونة المندوب ──
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(15),
                 ),
-                const SizedBox(height: 2),
-                Row(
+                child: const Icon(Icons.delivery_dining_rounded,
+                    color: Colors.white, size: 26),
+              ),
+              const SizedBox(width: 12),
+
+              // ── الاسم والحالة ──
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF69F0AE),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
                     Text(
-                      activeCount > 0
-                          ? '$activeCount طلب قيد التوصيل'
-                          : 'جاهز للتوصيل',
+                      'مرحباً ${AppStorage.userName ?? 'المندوب'} 👋',
                       style: const TextStyle(
                         fontFamily: 'Cairo',
-                        fontSize: 12,
-                        color: Colors.white70,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: _isAvailable
+                                ? const Color(0xFF69F0AE)
+                                : Colors.orangeAccent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          activeCount > 0
+                              ? '$activeCount طلب قيد التوصيل'
+                              : (_isAvailable
+                                  ? 'متاح لاستقبال الطلبات'
+                                  : 'في وضع الاستراحة'),
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
+              ),
 
-          // ── أزرار الهيدر ──
+              // ── أزرار الهيدر ──
+              Row(
+                children: [
+                  _HeaderIconBtn(
+                    icon: Icons.history_rounded,
+                    tooltip: 'السجل',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const DriverHistoryScreen()),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _HeaderIconBtn(
+                    icon: Icons.bar_chart_rounded,
+                    tooltip: 'الإحصائيات والعهدة',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const DriverStatsScreen()),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _HeaderIconBtn(
+                    icon: Icons.logout_rounded,
+                    tooltip: 'تسجيل الخروج',
+                    onTap: _confirmLogout,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
-              // زر سجل الرحلات
+              // تبديل حالة التوفر (متاح / استراحة)
               GestureDetector(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const DriverHistoryScreen()),
-                ),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _isAvailable = !_isAvailable);
+                  if (_isAvailable && _newOrderQueue.isNotEmpty) {
+                    _processNextOrderInQueue();
+                  }
+                },
                 child: Container(
-                  padding: const EdgeInsets.all(9),
-                  margin: const EdgeInsets.only(left: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(11),
+                    color: _isAvailable
+                        ? Colors.white.withValues(alpha: 0.20)
+                        : Colors.orange.withValues(alpha: 0.90),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.history_rounded,
-                      color: Colors.white, size: 19),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _isAvailable
+                            ? Icons.notifications_active_rounded
+                            : Icons.pause_circle_filled_rounded,
+                        color: Colors.white,
+                        size: 14,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _isAvailable ? 'متاح للطلبات' : 'استراحة (إيقاف التنبيه)',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              // زر الإحصائيات
-              GestureDetector(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const DriverStatsScreen()),
-                ),
-                child: Container(
-                  padding: const EdgeInsets.all(9),
-                  margin: const EdgeInsets.only(left: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(11),
+              const SizedBox(width: 8),
+              const RealtimeIndicator(),
+              const Spacer(),
+              if (shippedOrders.isNotEmpty)
+                GestureDetector(
+                  onTap: () => DriverRouteMapSheet.show(
+                    context,
+                    orders: shippedOrders,
+                    onOpenOrder: _openDetail,
                   ),
-                  child: const Icon(Icons.bar_chart_rounded,
-                      color: Colors.white, size: 19),
-                ),
-              ),
-              // زر الخروج
-              GestureDetector(
-                onTap: _confirmLogout,
-                child: Container(
-                  padding: const EdgeInsets.all(9),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(11),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.route_rounded,
+                            color: Color(0xFF1B8E3D), size: 15),
+                        SizedBox(width: 4),
+                        Text(
+                          'خريطة المسار',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1B8E3D),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: const Icon(Icons.logout_rounded,
-                      color: Colors.white, size: 19),
                 ),
-              ),
             ],
           ),
         ],
@@ -324,7 +404,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
         unselectedLabelStyle:
             const TextStyle(fontFamily: 'Cairo', fontSize: 13),
         labelColor: Colors.white,
-        unselectedLabelColor: Colors.grey,
+        unselectedLabelColor: context.textSecondary,
         indicator: BoxDecoration(
           color: AppColors.primary,
           borderRadius: BorderRadius.circular(12),
@@ -376,16 +456,20 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     );
   }
 
-// ══ تأكيد تسجيل الخروج ══
+  // ══ تأكيد تسجيل الخروج ══
   Future<void> _confirmLogout() async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: ctx.bgCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('تسجيل الخروج',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.w800)),
-        content: const Text('هل تريد تسجيل الخروج؟',
-            style: TextStyle(fontFamily: 'Cairo')),
+        title: Text('تسجيل الخروج',
+            style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.w800,
+                color: ctx.textPrimary)),
+        content: Text('هل تريد تسجيل الخروج؟',
+            style: TextStyle(fontFamily: 'Cairo', color: ctx.textSecondary)),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -414,11 +498,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     }
   }
 
-  // ══ معالجة الإجراء (استلام / تسليم) ══
-  // ══════════════════════════════════════════
-  // مستمع الطلبات الجديدة الفورية
-  // ══════════════════════════════════════════
-  /// قبول الطلب مباشرة من الشيت (بدون تأكيد إضافي)
+  /// قبول الطلب مباشرة من الشيت
   Future<void> _acceptOrder(String orderId, Map<String, dynamic> data) async {
     if (!mounted) return;
 
@@ -523,13 +603,14 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
     }
   }
 
-  // ══════════════════════════════════════════
-  // (الكود الأصلي يبدأ من هنا)
-  // ══════════════════════════════════════════
   bool _isHandlingAction = false;
 
   Future<bool> _handleAction(
-      String orderId, String action, String merchantName) async {
+    String orderId,
+    String action,
+    String merchantName, {
+    bool skipConfirm = true,
+  }) async {
     if (_isHandlingAction) return false;
     _isHandlingAction = true;
 
@@ -537,124 +618,144 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
       final isPickup = action == 'pick_up';
       final actionLabel = isPickup ? 'استلام من المستودع' : 'تأكيد التسليم';
       final actionColor = isPickup ? Colors.blue : AppColors.primary;
-      final confirmMsg = isPickup
-          ? 'هل استلمت طلب "$merchantName" من المستودع وأنت في الطريق؟'
-          : 'هل تم تسليم طلب "$merchantName" للعميل بنجاح؟';
 
-      final confirm = await showModalBottomSheet<bool>(
-        context: context,
-        backgroundColor: Colors.transparent,
-        builder: (_) => Container(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 20),
-                decoration: BoxDecoration(
-                  color: Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: actionColor.withValues(alpha: 0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  isPickup
-                      ? Icons.inventory_rounded
-                      : Icons.check_circle_rounded,
-                  color: actionColor,
-                  size: 36,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                actionLabel,
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF1A1A2E),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                confirmMsg,
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 13,
-                  color: Color(0xFF888888),
-                  height: 1.6,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        side: BorderSide(color: Colors.grey[300]!),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: const Text('إلغاء',
-                          style: TextStyle(
-                              fontFamily: 'Cairo', color: Colors.grey)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton.icon(
-                      onPressed: () => Navigator.pop(context, true),
-                      icon: Icon(
-                          isPickup
-                              ? Icons.inventory_rounded
-                              : Icons.check_rounded,
-                          size: 18),
-                      label: Text(actionLabel,
-                          style: const TextStyle(fontFamily: 'Cairo')),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: actionColor,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+      final shippedList = ref.read(realtimeMyShippedOrdersProvider);
+      final orderMap = shippedList.firstWhere(
+        (o) => o['id'] == orderId,
+        orElse: () => <String, dynamic>{},
       );
+      final orderTotal = (orderMap['total_amount'] as num?)?.toDouble() ??
+          (orderMap['total'] as num?)?.toDouble() ??
+          0.0;
+      final payMethod =
+          (orderMap['payment_method'] ?? 'cash').toString().toLowerCase();
+      final isCashOrder = !isPickup && payMethod == 'cash' && orderTotal > 0;
 
-      if (confirm != true || !mounted) return false;
+      if (!skipConfirm || isCashOrder) {
+        final confirmMsg = isPickup
+            ? 'هل استلمت طلب "$merchantName" من المستودع وأنت في الطريق؟'
+            : (isCashOrder
+                ? 'هل تم تسليم طلب "$merchantName" وتحصيل مبلغ ${orderTotal.toStringAsFixed(0)} ر.ي نقداً؟'
+                : 'هل تم تسليم طلب "$merchantName" للعميل بنجاح؟');
 
-      String?
-          signatureUrl; // ✅ تم إخراج المتغير هنا ليصبح متاحاً للعمليات اللاحقة
-
-      // ── في حالة التسليم: نطلب التوقيع أولاً قبل أي مؤشر تحميل لمنع الـ Deadlock ──
-      if (!isPickup) {
-        final currentOrders = ref.read(realtimeMyShippedOrdersProvider);
-        final orderMap = currentOrders.firstWhere(
-          (o) => o['id'] == orderId,
-          orElse: () => <String, dynamic>{},
+        final confirm = await showModalBottomSheet<bool>(
+          context: context,
+          backgroundColor: Colors.transparent,
+          builder: (sheetCtx) => Container(
+            padding: EdgeInsets.fromLTRB(
+                24, 12, 24, 24 + MediaQuery.of(sheetCtx).padding.bottom),
+            decoration: BoxDecoration(
+              color: sheetCtx.bgCard,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 20),
+                  decoration: BoxDecoration(
+                    color: sheetCtx.borderColor,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: actionColor.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isPickup
+                        ? Icons.inventory_rounded
+                        : (isCashOrder
+                            ? Icons.payments_rounded
+                            : Icons.check_circle_rounded),
+                    color: actionColor,
+                    size: 36,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  isCashOrder ? 'تأكيد تحصيل الكاش والتسليم' : actionLabel,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: sheetCtx.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  confirmMsg,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 13,
+                    color: sheetCtx.textSecondary,
+                    height: 1.6,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(sheetCtx, false),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          side: BorderSide(color: sheetCtx.borderColor),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: Text('إلغاء',
+                            style: TextStyle(
+                                fontFamily: 'Cairo',
+                                color: sheetCtx.textSecondary)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: () => Navigator.pop(sheetCtx, true),
+                        icon: Icon(
+                            isPickup
+                                ? Icons.inventory_rounded
+                                : Icons.check_rounded,
+                            size: 18),
+                        label: Text(
+                          isCashOrder ? 'تم التحصيل ← التوقيع' : actionLabel,
+                          style: const TextStyle(
+                              fontFamily: 'Cairo', fontWeight: FontWeight.w700),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: actionColor,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         );
-        signatureUrl = orderMap['signature_url'] as String?;
+
+        if (confirm != true || !mounted) return false;
+      }
+
+      String? signatureUrl;
+
+      // ── في حالة التسليم: نستخدم التوقيع المخزن أو نطلب التوقيع قبل أي مؤشر تحميل ──
+      if (!isPickup) {
+        signatureUrl = _cachedSignatures[orderId] ??
+            (orderMap['signature_url'] as String?);
 
         if (signatureUrl == null || signatureUrl.isEmpty) {
           signatureUrl = await DigitalSignatureDialog.show(
@@ -662,6 +763,9 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             orderId: orderId,
             merchantName: merchantName,
           );
+          if (signatureUrl != null && signatureUrl.isNotEmpty) {
+            _cachedSignatures[orderId] = signatureUrl;
+          }
         }
 
         if (signatureUrl == null || signatureUrl.isEmpty) {
@@ -669,7 +773,8 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                    '⚠️ تم إلغاء العملية: يجب توقيع التاجر لتأكيد التسليم'),
+                    '⚠️ تم إلغاء العملية: يجب توقيع التاجر لتأكيد التسليم',
+                    style: TextStyle(fontFamily: 'Cairo')),
                 backgroundColor: Colors.orange,
               ),
             );
@@ -677,7 +782,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
           return false;
         }
       }
-      // ── إظهار شاشة الانتظار بأمان بعد إغلاق كافة النوافذ ──
+
       BuildContext? dialogCtx;
       bool dismissedBeforeBuild = false;
       showDialog(
@@ -721,6 +826,7 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
             orderId: orderId,
             signatureUrl: signatureUrl,
           ).timeout(const Duration(seconds: 20));
+          _cachedSignatures.remove(orderId);
         }
         dismissDialog();
         HapticFeedback.mediumImpact();
@@ -785,16 +891,45 @@ class _DriverHomeScreenState extends ConsumerState<DriverHomeScreen>
   }
 }
 
+class _HeaderIconBtn extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  const _HeaderIconBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Icon(icon, color: Colors.white, size: 19),
+        ),
+      ),
+    );
+  }
+}
+
 // ══════════════════════════════════════════
 // قائمة الطلبات
 // ══════════════════════════════════════════
-// ══ قائمة الطلبات من Provider (بدون Stream مستقل) ══
 class _OrdersListFromProvider extends StatelessWidget {
   final List<Map<String, dynamic>> orders;
   final IconData emptyIcon;
   final String emptyText;
   final String status;
-  final Future<void> Function(String, String, String) onAction;
+  final Future<bool> Function(String, String, String, {bool skipConfirm})
+      onAction;
   final void Function(String, Map<String, dynamic>) onTap;
 
   const _OrdersListFromProvider({
@@ -828,8 +963,10 @@ class _OrdersListFromProvider extends StatelessWidget {
             const SizedBox(height: 16),
             Text(
               emptyText,
-              style: const TextStyle(
-                  fontFamily: 'Cairo', fontSize: 15, color: Colors.grey),
+              style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 15,
+                  color: context.textSecondary),
             ),
             const SizedBox(height: 6),
             Text(
@@ -837,14 +974,13 @@ class _OrdersListFromProvider extends StatelessWidget {
                   ? 'ستظهر الطلبات هنا فور تأكيدها'
                   : 'الطلبات التي استلمتها ستظهر هنا',
               style: TextStyle(
-                  fontFamily: 'Cairo', fontSize: 12, color: Colors.grey[400]),
+                  fontFamily: 'Cairo', fontSize: 12, color: context.textHint),
             ),
           ],
         ),
       );
     }
 
-    // ترتيب محلي آمن يدعم Timestamp و DateTime بدون رمي استثناء
     final sorted = List<Map<String, dynamic>>.from(docs)
       ..sort((a, b) {
         DateTime? parse(dynamic v) {
@@ -857,7 +993,7 @@ class _OrdersListFromProvider extends StatelessWidget {
         final aTime = parse(a['created_at']);
         final bTime = parse(b['created_at']);
         if (aTime == null || bTime == null) return 0;
-        return bTime.compareTo(aTime); // 👈 الأحدث أولاً في أعلى قائمة السائق
+        return bTime.compareTo(aTime);
       });
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
@@ -882,7 +1018,8 @@ class _OrdersListFromProvider extends StatelessWidget {
 class _DriverOrderCard extends StatelessWidget {
   final String orderId;
   final Map<String, dynamic> data;
-  final Future<void> Function(String, String, String) onAction;
+  final Future<bool> Function(String, String, String, {bool skipConfirm})
+      onAction;
   final void Function(String, Map<String, dynamic>) onTap;
 
   const _DriverOrderCard({
@@ -899,17 +1036,19 @@ class _DriverOrderCard extends StatelessWidget {
     final storeName = data['store_name'] as String?;
     final phone = (data['phone_number'] ?? data['contact']) as String?;
     final address = (data['delivery_address'] ?? data['store_name']) as String?;
+    final lat = (data['latitude'] as num?)?.toDouble();
+    final lng = (data['longitude'] as num?)?.toDouble();
     final total = (data['total_amount'] as num?)?.toDouble() ??
         (data['total'] as num?)?.toDouble() ??
         0.0;
+    final deliveryFee = (data['delivery_fee'] as num?)?.toDouble() ?? 0.0;
     final status = data['status'] as String? ?? '';
-    // ✅ إدراج حالة 'preparing' ضمن الحالات الجاهزة للاستلام من المستودع
     final isConfirmed = status == 'confirmed' || status == 'preparing';
-    final orderNum = data['order_number'] ?? data['invoice_number'] ?? '';
+    final orderNum =
+        (data['order_number'] ?? data['invoice_number'] ?? '').toString();
     final notes = data['notes'] as String?;
     final itemsCount = (data['items_count'] as num?)?.toInt() ?? 0;
 
-    // ── وقت الإنشاء ──
     String timeAgo = '';
     if (data['created_at'] is Timestamp) {
       final dt = (data['created_at'] as Timestamp).toDate();
@@ -932,8 +1071,8 @@ class _DriverOrderCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: isConfirmed
-                ? Colors.blue.withValues(alpha: 0.2)
-                : AppColors.primary.withValues(alpha: 0.2),
+                ? Colors.blue.withValues(alpha: 0.22)
+                : AppColors.primary.withValues(alpha: 0.22),
             width: 1.2,
           ),
           boxShadow: [
@@ -951,8 +1090,8 @@ class _DriverOrderCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
                 color: isConfirmed
-                    ? Colors.blue.withValues(alpha: 0.06)
-                    : AppColors.primary.withValues(alpha: 0.06),
+                    ? Colors.blue.withValues(alpha: 0.08)
+                    : AppColors.primary.withValues(alpha: 0.08),
                 borderRadius:
                     const BorderRadius.vertical(top: Radius.circular(20)),
               ),
@@ -975,14 +1114,34 @@ class _DriverOrderCard extends StatelessWidget {
                       color: isConfirmed ? Colors.blue : AppColors.primary,
                     ),
                   ),
+                  if (deliveryFee > 0) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'أجرتك: ${deliveryFee.toStringAsFixed(0)} ر.ي',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.teal,
+                        ),
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   if (timeAgo.isNotEmpty)
                     Text(
                       timeAgo,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontFamily: 'Cairo',
                           fontSize: 10,
-                          color: Colors.grey),
+                          color: context.textSecondary),
                     ),
                 ],
               ),
@@ -994,7 +1153,6 @@ class _DriverOrderCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ── اسم التاجر والمبلغ ──
                   Row(
                     children: [
                       Expanded(
@@ -1002,7 +1160,7 @@ class _DriverOrderCard extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              merchantName,
+                              merchantName.toString(),
                               style: TextStyle(
                                 fontFamily: 'Cairo',
                                 fontSize: 16,
@@ -1040,10 +1198,10 @@ class _DriverOrderCard extends StatelessWidget {
                           if (orderNum.isNotEmpty)
                             Text(
                               '#$orderNum',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontFamily: 'Cairo',
                                 fontSize: 10,
-                                color: Colors.grey,
+                                color: context.textSecondary,
                               ),
                             ),
                         ],
@@ -1052,7 +1210,6 @@ class _DriverOrderCard extends StatelessWidget {
                   ),
 
                   const SizedBox(height: 10),
-                  // ── العنوان ──
                   if (address != null)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1076,65 +1233,71 @@ class _DriverOrderCard extends StatelessWidget {
                       ],
                     ),
 
-                  // ── رقم الهاتف ──
-                  if (phone != null) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        const Icon(Icons.phone_rounded,
-                            color: Color(0xFF1B8E3D), size: 15),
-                        const SizedBox(width: 6),
-                        Text(
-                          phone,
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 12,
-                            color: Color(0xFF1B8E3D),
-                            fontWeight: FontWeight.w600,
+                  // ── شريط الاتصال والملاحة بلمسة واحدة ──
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      if (phone != null && phone.trim().isNotEmpty) ...[
+                        Expanded(
+                          child: _QuickCardAction(
+                            icon: Icons.call_rounded,
+                            label: 'اتصال',
+                            color: const Color(0xFF1B8E3D),
+                            onTap: () =>
+                                DriverActionsHelper.callPhone(context, phone),
                           ),
                         ),
-                        const Spacer(),
-                        // ── زر اتصال سريع ──
-                        GestureDetector(
-                          onTap: () {
-                            Clipboard.setData(ClipboardData(text: phone));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: const Text('تم نسخ الرقم',
-                                    style: TextStyle(fontFamily: 'Cairo')),
-                                behavior: SnackBarBehavior.floating,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10)),
-                                duration: const Duration(seconds: 1),
-                              ),
-                            );
-                          },
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _QuickCardAction(
+                            icon: Icons.chat_rounded,
+                            label: 'واتساب',
+                            color: const Color(0xFF16A085),
+                            onTap: () => DriverActionsHelper.openWhatsApp(
+                              context,
+                              phone,
+                              orderNum: orderNum,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (address != null || (lat != null && lng != null))
+                        Expanded(
+                          child: _QuickCardAction(
+                            icon: Icons.navigation_rounded,
+                            label: 'GPS',
+                            color: Colors.blue,
+                            onTap: () =>
+                                DriverActionsHelper.launchGpsNavigation(
+                              context,
+                              lat: lat,
+                              lng: lng,
+                              address: address,
+                            ),
+                          ),
+                        ),
+                      if (phone != null && phone.trim().isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () =>
+                              DriverActionsHelper.copyPhone(context, phone),
+                          borderRadius: BorderRadius.circular(10),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
+                                horizontal: 9, vertical: 7),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF1B8E3D)
-                                  .withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(8),
+                              color: context.bgInput,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: context.borderColor),
                             ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.copy_rounded,
-                                    size: 12, color: Color(0xFF1B8E3D)),
-                                SizedBox(width: 3),
-                                Text('نسخ',
-                                    style: TextStyle(
-                                        fontFamily: 'Cairo',
-                                        fontSize: 10,
-                                        color: Color(0xFF1B8E3D),
-                                        fontWeight: FontWeight.w700)),
-                              ],
-                            ),
+                            child: Icon(Icons.copy_rounded,
+                                size: 15, color: context.textSecondary),
                           ),
                         ),
                       ],
-                    ),
-                  ],
+                    ],
+                  ),
 
                   // ── ملاحظات ──
                   if (notes != null && notes.isNotEmpty) ...[
@@ -1143,7 +1306,8 @@ class _DriverOrderCard extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: Colors.amber.withValues(alpha: 0.08),
+                        color: Colors.amber
+                            .withValues(alpha: context.isDark ? 0.14 : 0.08),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
                             color: Colors.amber.withValues(alpha: 0.3)),
@@ -1156,10 +1320,12 @@ class _DriverOrderCard extends StatelessWidget {
                           Expanded(
                             child: Text(
                               notes,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontFamily: 'Cairo',
                                   fontSize: 11,
-                                  color: Color(0xFF92400E)),
+                                  color: context.isDark
+                                      ? const Color(0xFFFFD54F)
+                                      : const Color(0xFF92400E)),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -1169,20 +1335,19 @@ class _DriverOrderCard extends StatelessWidget {
                     ),
                   ],
 
-                  // ── معلومات إضافية ──
                   if (itemsCount > 0) ...[
                     const SizedBox(height: 8),
                     Row(
                       children: [
                         Icon(Icons.inventory_2_outlined,
-                            size: 13, color: Colors.grey[400]),
+                            size: 13, color: context.textSecondary),
                         const SizedBox(width: 4),
                         Text(
                           '$itemsCount صنف',
                           style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 11,
-                              color: Colors.grey[400]),
+                              color: context.textSecondary),
                         ),
                       ],
                     ),
@@ -1193,7 +1358,7 @@ class _DriverOrderCard extends StatelessWidget {
               ),
             ),
 
-            // ── زر السحب للتأكيد ──
+            // ── زر السحب للتأكيد المباشر ──
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: _SwipeActionButton(
@@ -1207,11 +1372,57 @@ class _DriverOrderCard extends StatelessWidget {
                 onConfirmed: () => onAction(
                   orderId,
                   isConfirmed ? 'pick_up' : 'deliver',
-                  merchantName,
+                  merchantName.toString(),
+                  skipConfirm: true,
                 ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickCardAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _QuickCardAction({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1246,14 +1457,14 @@ class _Badge extends StatelessWidget {
   }
 }
 
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════
 // زر السحب لتأكيد الإجراء
-// ══════════════════════════════════════════════════════════
+// ══════════════════════════════════════════
 class _SwipeActionButton extends StatefulWidget {
   final String label;
   final Color color;
   final IconData icon;
-  final VoidCallback onConfirmed;
+  final Future<bool> Function() onConfirmed;
 
   const _SwipeActionButton({
     required this.label,
@@ -1278,25 +1489,20 @@ class _SwipeActionButtonState extends State<_SwipeActionButton> {
     });
   }
 
-  void _onDragEnd(DragEndDetails d, double maxDrag) {
+  Future<void> _onDragEnd(DragEndDetails d, double maxDrag) async {
     if (_confirmed) return;
     if (maxDrag > 0 && _dragX / maxDrag >= _threshold) {
       setState(() => _confirmed = true);
       HapticFeedback.mediumImpact();
-      Future.delayed(const Duration(milliseconds: 300), () {
-        if (!mounted) return;
-        widget.onConfirmed();
-        if (mounted) {
-          Future.delayed(const Duration(seconds: 2), () {
-            if (mounted) {
-              setState(() {
-                _confirmed = false;
-                _dragX = 0;
-              });
-            }
-          });
-        }
-      });
+      await Future.delayed(const Duration(milliseconds: 180));
+      if (!mounted) return;
+      final success = await widget.onConfirmed();
+      if (mounted && !success) {
+        setState(() {
+          _confirmed = false;
+          _dragX = 0;
+        });
+      }
     } else {
       setState(() => _dragX = 0);
     }
@@ -1317,7 +1523,6 @@ class _SwipeActionButtonState extends State<_SwipeActionButton> {
         ),
         child: Stack(
           children: [
-            // شريط التقدم
             AnimatedContainer(
               duration: const Duration(milliseconds: 50),
               width: _dragX + 52,
@@ -1326,7 +1531,6 @@ class _SwipeActionButtonState extends State<_SwipeActionButton> {
                 borderRadius: BorderRadius.circular(16),
               ),
             ),
-            // النص المركزي
             Center(
               child: AnimatedOpacity(
                 opacity: 1 - progress,
@@ -1342,7 +1546,6 @@ class _SwipeActionButtonState extends State<_SwipeActionButton> {
                 ),
               ),
             ),
-            // المقبض القابل للسحب (من اليمين للشمال)
             Positioned(
               right: _dragX + 4,
               top: 4,

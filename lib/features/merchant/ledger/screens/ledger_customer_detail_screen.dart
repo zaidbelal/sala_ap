@@ -66,21 +66,30 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
     );
   }
 
-  Future<void> _exportPdf(List<LedgerEntry> entries) async {
+  String get _displayStoreName {
+    final store = AppStorage.storeName?.trim() ?? '';
+    if (store.isNotEmpty) return store;
+    final user = AppStorage.userName?.trim() ?? '';
+    return user.isNotEmpty ? user : 'المتجر';
+  }
+
+  Future<void> _exportPdf(
+      LedgerCustomer customer, List<LedgerEntry> entries) async {
     setState(() => _isLoadingPdf = true);
     try {
       HapticFeedback.lightImpact();
       await LedgerPdfService.printOrShareStatement(
-        customer: _customer,
+        customer: customer,
         entries: entries,
-        storeName: AppStorage.userName,
+        storeName: _displayStoreName,
         storePhone: AppStorage.userPhone,
       );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('حدث خطأ أثناء إصدار الـ PDF: $e', style: const TextStyle(fontFamily: 'Cairo')),
+          const SnackBar(
+            content: Text('تعذر إصدار كشف الحساب PDF حالياً، يرجى المحاولة لاحقاً',
+                style: TextStyle(fontFamily: 'Cairo')),
             backgroundColor: Colors.red,
           ),
         );
@@ -90,8 +99,23 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
     }
   }
 
-  Future<void> _sendWhatsAppReminder() async {
-    if (_customer.phone.trim().isEmpty) {
+  String _formatWhatsAppPhone(String rawPhone) {
+    var digits = ArabicNormalizer.normalizeDigits(rawPhone)
+        .replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.startsWith('00')) {
+      digits = digits.substring(2);
+    }
+    if (digits.startsWith('0') && digits.length == 10) {
+      return '967${digits.substring(1)}';
+    }
+    if (digits.length == 9 && digits.startsWith('7')) {
+      return '967$digits';
+    }
+    return digits;
+  }
+
+  Future<void> _sendWhatsAppReminder(LedgerCustomer customer) async {
+    if (customer.phone.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('العميل ليس لديه رقم هاتف مسجل', style: TextStyle(fontFamily: 'Cairo')),
@@ -101,34 +125,35 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
       return;
     }
 
-    final storeName = AppStorage.userName ?? 'المتجر';
+    final storeName = _displayStoreName;
     final now = DateTime.now();
     final dateStr = LedgerPdfService.formatFullDateTime(now);
 
     final message = '''
-السلام عليكم أخي ${_customer.name} 🌸
+السلام عليكم أخي ${customer.name} 🌸
 تحية طيبة من $storeName،
 
 نود تذكيركم بكشف الحساب الآجل حتى $dateStr:
-▪️ إجمالي المبلغ المستحق: ${_customer.currentBalance.toStringAsFixed(0)} ريال.
+▪️ إجمالي المبلغ المستحق: ${customer.currentBalance.toStringAsFixed(0)} ريال.
 
 شاكرين لكم حسن تعاونكم وتفضلكم بالسداد.
 ''';
 
-    final digitsOnly = _customer.phone.replaceAll(RegExp(r'[^\d]'), '');
-    final uri = Uri.parse('https://wa.me/$digitsOnly?text=${Uri.encodeComponent(message)}');
+    final waPhone = _formatWhatsAppPhone(customer.phone);
+    final uri = Uri.parse('https://wa.me/$waPhone?text=${Uri.encodeComponent(message)}');
 
     try {
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       } else {
-        throw 'تعذر فتح تطبيق واتساب';
+        throw Exception('whatsapp_unavailable');
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('خطأ في إرسال الواتساب: $e', style: const TextStyle(fontFamily: 'Cairo')),
+          const SnackBar(
+            content: Text('تعذر فتح تطبيق واتساب، تأكد من تثبيته على جهازك',
+                style: TextStyle(fontFamily: 'Cairo')),
             backgroundColor: Colors.red,
           ),
         );
@@ -158,7 +183,10 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('تعديل بيانات العميل', style: TextStyle(fontFamily: 'Cairo')),
+        backgroundColor: ctx.bgCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text('تعديل بيانات العميل',
+            style: TextStyle(fontFamily: 'Cairo', color: ctx.textPrimary)),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -237,8 +265,9 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('فشل التعديل: $e', style: const TextStyle(fontFamily: 'Cairo')),
+                    const SnackBar(
+                      content: Text('تعذر حفظ التعديلات حالياً، يرجى المحاولة مجدداً',
+                          style: TextStyle(fontFamily: 'Cairo')),
                       backgroundColor: Colors.red,
                     ),
                   );
@@ -261,10 +290,13 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('حذف العميل من الدفتر', style: TextStyle(fontFamily: 'Cairo')),
+        backgroundColor: ctx.bgCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text('حذف العميل من الدفتر',
+            style: TextStyle(fontFamily: 'Cairo', color: ctx.textPrimary)),
         content: Text(
           'هل أنت متأكد من حذف العميل (${_customer.name})؟ سيتم أرشفة حسابه وتحديث ملخص الديون.',
-          style: const TextStyle(fontFamily: 'Cairo'),
+          style: TextStyle(fontFamily: 'Cairo', color: ctx.textSecondary),
         ),
         actions: [
           TextButton(
@@ -289,8 +321,9 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('فشل الحذف: $e', style: const TextStyle(fontFamily: 'Cairo')),
+                    const SnackBar(
+                      content: Text('تعذر حذف العميل حالياً، يرجى المحاولة لاحقاً',
+                          style: TextStyle(fontFamily: 'Cairo')),
                       backgroundColor: Colors.red,
                     ),
                   );
@@ -309,10 +342,13 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('إلغاء القيد المالي', style: TextStyle(fontFamily: 'Cairo')),
+        backgroundColor: ctx.bgCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text('إلغاء القيد المالي',
+            style: TextStyle(fontFamily: 'Cairo', color: ctx.textPrimary)),
         content: Text(
           'هل تريد إلغاء قيد (${entry.typeLabel}) بمبلغ ${entry.amount.toStringAsFixed(0)} ريال؟ سيتم عكس الرصيد فوراً وبشكل آمن.',
-          style: const TextStyle(fontFamily: 'Cairo'),
+          style: TextStyle(fontFamily: 'Cairo', color: ctx.textSecondary),
         ),
         actions: [
           TextButton(
@@ -340,8 +376,9 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('فشل إلغاء القيد: $e', style: const TextStyle(fontFamily: 'Cairo')),
+                    const SnackBar(
+                      content: Text('تعذر إلغاء القيد حالياً، يرجى المحاولة مجدداً',
+                          style: TextStyle(fontFamily: 'Cairo')),
                       backgroundColor: Colors.red,
                     ),
                   );
@@ -510,7 +547,9 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
                         title: 'كشف حساب PDF',
                         subtitle: 'تاريخ ووقت 12 س',
                         color: const Color(0xFF2980B9),
-                        onTap: _isLoadingPdf ? null : () => _exportPdf(entries),
+                        onTap: _isLoadingPdf
+                            ? null
+                            : () => _exportPdf(liveCustomer, entries),
                       ),
                       // 4. تذكير واتساب
                       _buildQuickActionCard(
@@ -518,7 +557,7 @@ class _LedgerCustomerDetailScreenState extends State<LedgerCustomerDetailScreen>
                         title: 'تذكير واتساب',
                         subtitle: 'رسالة سريعة',
                         color: const Color(0xFF16A085),
-                        onTap: _sendWhatsAppReminder,
+                        onTap: () => _sendWhatsAppReminder(liveCustomer),
                       ),
                     ],
                   ),

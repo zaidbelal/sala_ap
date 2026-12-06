@@ -50,12 +50,17 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: context.bgCard,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.person_add_rounded, color: AppColors.primary),
-              SizedBox(width: 8),
-              Text('إضافة عميل جديد للدفتر', style: TextStyle(fontFamily: 'Cairo', fontSize: 16)),
+              const Icon(Icons.person_add_rounded, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Text('إضافة عميل جديد للدفتر',
+                  style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 16,
+                      color: context.textPrimary)),
             ],
           ),
           content: SingleChildScrollView(
@@ -147,8 +152,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
                         setDialogState(() => isSaving = false);
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('فشلت إضافة العميل: $e', style: const TextStyle(fontFamily: 'Cairo')),
+                            const SnackBar(
+                              content: Text(
+                                  'تعذرت إضافة العميل، تحقق من الاتصال وحاول مجدداً',
+                                  style: TextStyle(fontFamily: 'Cairo')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -215,9 +222,17 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               // تطبيق البحث والفلترة
               final filtered = allCustomers.where((c) {
                 if (_searchQuery.isNotEmpty) {
-                  final q = _searchQuery.toLowerCase();
-                  final matchName = c.name.toLowerCase().contains(q);
-                  final matchPhone = c.phone.contains(q);
+                  final tokens = ArabicNormalizer.tokenize(_searchQuery);
+                  final normalizedQ = ArabicNormalizer.normalize(_searchQuery);
+                  final matchName = tokens.isNotEmpty
+                      ? ArabicNormalizer.matches(c.name, tokens)
+                      : ArabicNormalizer.normalize(c.name)
+                          .contains(normalizedQ);
+                  final digitQ =
+                      ArabicNormalizer.normalizeDigits(_searchQuery).trim();
+                  final matchPhone = digitQ.isNotEmpty &&
+                      ArabicNormalizer.normalizeDigits(c.phone)
+                          .contains(digitQ);
                   if (!matchName && !matchPhone) return false;
                 }
 

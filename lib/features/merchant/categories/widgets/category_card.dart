@@ -156,7 +156,7 @@ class _SkeletonBoxState extends State<_SkeletonBox>
       opacity: _anim,
       child: Container(
         decoration: BoxDecoration(
-          color: Colors.grey[200],
+          color: context.bgInput,
           borderRadius: BorderRadius.circular(8),
         ),
       ),

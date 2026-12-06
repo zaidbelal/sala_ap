@@ -2499,6 +2499,63 @@ const validDeliveryStatuses = ["shipped", "on_the_way", "confirmed", "preparing"
     return { success: true };
   }
 );
+
+// ══════════════════════════════════════════════════════════════
+// 2b. إبلاغ السائق عن مشكلة/تعذر تسليم (reportDeliveryIssue)
+// ══════════════════════════════════════════════════════════════
+exports.reportDeliveryIssue = onCall(
+  { region: "us-central1", cors: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "يجب تسجيل الدخول");
+    }
+
+    const uid = request.auth.uid;
+    const { orderId, reason, notes } = request.data || {};
+    const cleanOrderId = String(orderId || "").trim();
+    const cleanReason = String(reason || "").trim();
+    const cleanNotes = String(notes || "").trim();
+
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(cleanOrderId) || !cleanReason) {
+      throw new HttpsError("invalid-argument", "معرّف الطلب وسبب البلاغ مطلوبان");
+    }
+
+    const callerDoc = await db.collection("profiles").doc(uid).get();
+    const callerData = callerDoc.data() || {};
+    const callerRole = String(callerData.role || "").trim().toLowerCase();
+    if (!callerDoc.exists || callerData.is_banned === true || callerData.is_active !== true || callerRole !== "driver") {
+      throw new HttpsError("permission-denied", "هذه العملية متاحة للسائقين المعتمدين فقط");
+    }
+
+    const orderRef = db.collection("orders").doc(cleanOrderId);
+    const orderSnap = await orderRef.get();
+    if (!orderSnap.exists) {
+      throw new HttpsError("not-found", "الطلب غير موجود");
+    }
+    const order = orderSnap.data() || {};
+    if (order.driver_id !== uid) {
+      throw new HttpsError("permission-denied", "هذا الطلب غير مسند إليك");
+    }
+
+    const driverName = String(callerData.full_name || "المندوب").trim();
+    const fullIssue = cleanNotes ? `${cleanReason} — ${cleanNotes}` : cleanReason;
+    await orderRef.update({
+      delivery_issue: fullIssue,
+      delivery_issue_by: uid,
+      delivery_issue_at: FieldValue.serverTimestamp(),
+      updated_at: FieldValue.serverTimestamp(),
+    });
+
+    await NotificationService.notifyAdmins({
+      title: `⚠️ بلاغ تعذر تسليم #${order.order_number || cleanOrderId}`,
+      body: `المندوب (${driverName}): ${fullIssue}`,
+      type: "delivery_issue",
+      orderId: cleanOrderId,
+    });
+
+    return { success: true };
+  }
+);
 // ══════════════════════════════════════════════════════════════
 // دالة تقديم طلبات الإرجاع واعتمادها سحابياً (submitReturnRequest)
 // ══════════════════════════════════════════════════════════════
@@ -2853,6 +2910,23 @@ exports.manageUserAccount = onCall(
           } catch (_) {}
         }
         return { success: true, message: activeBool ? "تم تفعيل الحساب" : "تم تعطيل الحساب" };
+      }
+
+      case "set_credit_limit": {
+        const { allowCredit, creditLimit } = request.data || {};
+        if (typeof allowCredit !== "boolean") {
+          throw new HttpsError("invalid-argument", "حالة السماح بالآجل مطلوبة");
+        }
+        const parsedLimit = Number(creditLimit ?? 0);
+        if (!Number.isFinite(parsedLimit) || parsedLimit < 0) {
+          throw new HttpsError("invalid-argument", "سقف الائتمان غير صالح");
+        }
+        await targetRef.update({
+          allow_credit: allowCredit,
+          credit_limit: allowCredit ? parsedLimit : 0,
+          updated_at: FieldValue.serverTimestamp(),
+        });
+        return { success: true, message: "تم تحديث إعدادات الائتمان والآجل بنجاح" };
       }
 
       default:

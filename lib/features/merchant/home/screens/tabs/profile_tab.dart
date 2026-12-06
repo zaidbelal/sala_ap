@@ -393,10 +393,10 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
                 icon: Icons.shield_outlined,
                 title: 'سياسة الخصوصية',
                 value: 'الشروط والأحكام وحماية البيانات',
-                trailing: const Icon(
-                  Icons.arrow_back_ios_new_rounded,
+                trailing: Icon(
+                  Icons.arrow_forward_ios_rounded,
                   size: 14,
-                  color: Colors.grey,
+                  color: context.iconSecondary,
                 ),
               ),
             ),

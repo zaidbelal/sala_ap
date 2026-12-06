@@ -90,10 +90,36 @@ class _CartScreenState extends ConsumerState<CartScreen> {
 
   void _handleDelete(CartItem item) {
     if (!mounted) return;
-    ref.read(cartProvider.notifier).removeItem(item.cartKey);
+    final notifier = ref.read(cartProvider.notifier);
+    notifier.removeItem(item.cartKey);
     HapticFeedback.lightImpact();
     if (mounted) {
-      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'تمت إزالة "${item.product.name}" من السلة',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+            action: SnackBarAction(
+              label: 'تراجع',
+              textColor: AppColors.primaryLight,
+              onPressed: () {
+                notifier.addItem(
+                  item.product,
+                  item.quantity,
+                  unit: item.selectedUnit,
+                  variant: item.selectedVariant,
+                );
+              },
+            ),
+          ),
+        );
     }
   }
 
@@ -186,18 +212,20 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                 color: context.bgPage,
                 borderRadius: AppRadius.mdAll,
               ),
-              child: const Icon(Icons.arrow_forward_ios_rounded, size: 18),
+              child: Icon(Icons.arrow_back_ios_new_rounded,
+                  size: 18, color: context.textPrimary),
             ),
           ),
           const SizedBox(width: 12),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('سلتي',
+              Text('سلتي',
                   style: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 20,
-                      fontWeight: FontWeight.w900)),
+                      fontWeight: FontWeight.w900,
+                      color: context.textPrimary)),
               Text(
                 count == 0 ? 'فارغة' : '$count صنف',
                 style: TextStyle(
@@ -254,9 +282,11 @@ class _CartScreenState extends ConsumerState<CartScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('الإجمالي',
+              Text('الإجمالي',
                   style: TextStyle(
-                      fontFamily: 'Cairo', fontSize: 15, color: Colors.grey)),
+                      fontFamily: 'Cairo',
+                      fontSize: 15,
+                      color: context.textSecondary)),
               Text(
                 '${total.toStringAsFixed(0)} ر.ي',
                 style: const TextStyle(
@@ -295,7 +325,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: 5,
-                backgroundColor: Colors.grey[200],
+                backgroundColor: context.bgInput,
                 color: Colors.orange,
               ),
             ),
@@ -346,11 +376,11 @@ class _EmptyCart extends StatelessWidget {
             width: 110,
             height: 110,
             decoration: BoxDecoration(
-              color: Colors.grey[100],
+              color: context.bgInput,
               shape: BoxShape.circle,
             ),
             child: Icon(Icons.shopping_cart_outlined,
-                size: 55, color: Colors.grey[300]),
+                size: 55, color: context.iconSecondary),
           ),
           const SizedBox(height: 20),
           Text('السلة فارغة',
@@ -358,11 +388,11 @@ class _EmptyCart extends StatelessWidget {
                   fontFamily: 'Cairo',
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
-                  color: Colors.grey[400])),
+                  color: context.textSecondary)),
           const SizedBox(height: 8),
           Text('اضغط + إضافة لتبدأ طلبك',
               style: TextStyle(
-                  fontFamily: 'Cairo', fontSize: 13, color: Colors.grey[400])),
+                  fontFamily: 'Cairo', fontSize: 13, color: context.textHint)),
         ],
       ),
     );
