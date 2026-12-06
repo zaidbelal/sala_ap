@@ -11,6 +11,7 @@ import 'dart:async';
 enum SessionResult {
   merchant,
   admin,
+  accountant,
   driver,
   pending,
   unauthenticated,
@@ -37,9 +38,11 @@ class SessionChecker {
     }
 
     switch (AppStorage.normalizedUserRole) {
+      case 'accountant':
+        return SessionResult.accountant;
+
       case 'admin':
       case 'super_admin':
-      case 'accountant':
       case 'warehouse_manager':
         return SessionResult.admin;
 
@@ -164,9 +167,9 @@ class SessionChecker {
         }
 
         return switch (effectiveRole) {
+          'accountant' => SessionResult.accountant,
           'admin' ||
           'super_admin' ||
-          'accountant' ||
           'warehouse_manager' =>
             SessionResult.admin,
           'driver' => SessionResult.driver,
@@ -204,6 +207,9 @@ extension SessionResultNavigation on SessionResult {
 
       case SessionResult.admin:
         return '/admin';
+
+      case SessionResult.accountant:
+        return '/accountant';
 
       case SessionResult.driver:
         return '/driver';

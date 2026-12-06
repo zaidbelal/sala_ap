@@ -214,5 +214,35 @@ service cloud.firestore {
     match /security_migrations/{migrationId} {
       allow read, write: if false;
     }
+
+    match /accounting_treasury/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /driver_settlements/{settlementId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /merchant_credit_payments/{paymentId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /treasury_expenses/{expenseId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /general_journal_entries/{entryId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /profit_resets_log/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
   }
 }

@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../services/admin_service.dart';
 import '../../../auth/login/services/auth_service.dart';
+import '../../../accountant/screens/accountant_home_screen.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
 // ══ Providers ══
@@ -1255,6 +1256,20 @@ class _QuickActions extends StatelessWidget {
                   label: 'إشعار عام',
                   color: Colors.purple,
                   onTap: () => _showSendNotificationDialog(context),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _ActionButton(
+                  icon: Icons.account_balance_rounded,
+                  label: 'المحاسبة',
+                  color: const Color(0xFF0F766E),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          const AccountantHomeScreen(openedFromAdmin: true),
+                    ),
+                  ),
                 ),
               ),
             ],

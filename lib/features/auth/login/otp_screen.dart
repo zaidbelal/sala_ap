@@ -372,9 +372,10 @@ class _OtpScreenState extends ConsumerState<OtpScreen>
     final raw = AppStorage.userRole ?? widget.role ?? 'merchant';
     final role = raw.toLowerCase().trim();
 
-    if (role == 'admin' ||
+    if (role == 'accountant') {
+      context.go('/accountant');
+    } else if (role == 'admin' ||
         role == 'super_admin' ||
-        role == 'accountant' ||
         role == 'warehouse_manager') {
       context.go('/admin');
     } else if (role == 'driver') {

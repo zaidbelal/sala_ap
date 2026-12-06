@@ -1594,6 +1594,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
   // ── تسمية الدور الحالي ──
   String _roleLabel(String role) => switch (role) {
         'driver' => '🚚 الدور الحالي: سائق — تغيير',
+        'accountant' => '💼 الدور الحالي: محاسب مالي — تغيير',
         'admin' => '👑 الدور الحالي: مدير — تغيير',
         'user' => '👤 الدور الحالي: مستخدم — تغيير',
         _ => '🏪 الدور الحالي: تاجر — تغيير',
@@ -1794,6 +1795,11 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
     final roles = [
       {'value': 'merchant', 'label': 'تاجر 🏪', 'color': AppColors.primary},
       {'value': 'driver', 'label': 'سائق 🚚', 'color': Colors.blue},
+      {
+        'value': 'accountant',
+        'label': 'محاسب مالي 💼',
+        'color': const Color(0xFF0F766E)
+      },
       {'value': 'admin', 'label': 'مدير 👑', 'color': const Color(0xFF6A1B9A)},
     ];
 
@@ -1896,6 +1902,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
 
       final roleAr = switch (newRole) {
         'driver' => 'سائق',
+        'accountant' => 'محاسب مالي',
         'user' => 'مستخدم عادي',
         'admin' => 'مدير',
         _ => 'تاجر',
@@ -1905,7 +1912,7 @@ class _MerchantDetailsSheetState extends ConsumerState<_MerchantDetailsSheet> {
         _showSnackSafe(
             messenger, '✅ تم تغيير الدور إلى $roleAr', const Color(0xFF6A1B9A));
         widget.merchant['role'] = newRole;
-        if (newRole == 'driver') {
+        if (newRole == 'driver' || newRole == 'accountant') {
           widget.merchant['is_active'] = true;
           widget.merchant['is_banned'] = false;
         }

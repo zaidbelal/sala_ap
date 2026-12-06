@@ -311,16 +311,19 @@ class NotificationService {
 
   String _routeFromData(Map<String, dynamic> data) {
     final type = data['type'] as String? ?? '';
+    final bool isAccountant =
+        AppStorage.isInitialized && AppStorage.isAccountant;
     final bool hasAdmin = AppStorage.isInitialized && AppStorage.hasAdminAccess;
     final bool isDriver = AppStorage.isInitialized && AppStorage.isDriver;
+    final String adminHome = isAccountant ? '/accountant' : '/admin';
 
     return switch (type) {
-      'new_order' => isDriver ? '/driver' : '/admin',
+      'new_order' => isDriver ? '/driver' : adminHome,
       'order_status' =>
-        hasAdmin ? '/admin' : (isDriver ? '/driver' : '/merchant'),
-      'return_request' => hasAdmin ? '/admin' : '/merchant',
+        hasAdmin ? adminHome : (isDriver ? '/driver' : '/merchant'),
+      'return_request' => hasAdmin ? adminHome : '/merchant',
       'notification' => '/notifications',
-      _ => hasAdmin ? '/admin' : (isDriver ? '/driver' : '/merchant'),
+      _ => hasAdmin ? adminHome : (isDriver ? '/driver' : '/merchant'),
     };
   }
 

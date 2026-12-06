@@ -13,6 +13,7 @@ import 'package:wissal/core/services/realtime_hub.dart';
 import 'features/merchant/home/screens/merchant_home_screen.dart';
 import 'features/merchant/ledger/screens/ledger_home_screen.dart';
 import 'features/admin/screens/admin_home_screen.dart';
+import 'features/accountant/screens/accountant_home_screen.dart';
 import 'features/merchant/notifications/notifications_screen.dart';
 import 'features/merchant/home/screens/delete_account_screen.dart';
 import 'features/legal/privacy_policy_screen.dart';
@@ -34,6 +35,7 @@ class AppRoutes {
   static const merchantLedger = '/merchant/ledger';
   static const driverHome = '/driver';
   static const adminHome = '/admin';
+  static const accountantHome = '/accountant';
   static const pending = '/pending';
   static const notifications = '/notifications';
   static const privacy = '/privacy';
@@ -46,6 +48,7 @@ const _protectedMerchantRoutes = [
   AppRoutes.merchantLedger,
 ];
 const _protectedAdminRoutes = [AppRoutes.adminHome];
+const _protectedAccountantRoutes = [AppRoutes.accountantHome];
 const _protectedDriverRoutes = [AppRoutes.driverHome];
 
 /// مراقب استباقي يربط أحداث مصادقة Firebase بـ GoRouter لإعادة تقييم المسارات لحظياً
@@ -133,6 +136,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (AppStorage.isLoggedIn &&
           (path == AppRoutes.login || path == AppRoutes.signup)) {
         if (!AppStorage.isActive) return AppRoutes.pending;
+        if (AppStorage.isAccountant) return AppRoutes.accountantHome;
         if (AppStorage.hasAdminAccess) return AppRoutes.adminHome;
         if (AppStorage.isDriver) return AppRoutes.driverHome;
         return AppRoutes.merchantHome;
@@ -154,6 +158,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
         final isAllowed = (_protectedAdminRoutes.contains(target) &&
                 AppStorage.hasAdminAccess) ||
+            (_protectedAccountantRoutes.contains(target) &&
+                (AppStorage.isAdmin || AppStorage.isAccountant)) ||
             (_protectedMerchantRoutes.contains(target) &&
                 AppStorage.isMerchant) ||
             (_protectedDriverRoutes.contains(target) && AppStorage.isDriver) ||
@@ -164,18 +170,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
       // إذا كان الحساب مفعّلاً وتواجد في صفحة الانتظار، يتم توجيهه حسب دوره الصحيح
       if (path == AppRoutes.pending && AppStorage.isActive) {
+        if (AppStorage.isAccountant) return AppRoutes.accountantHome;
         if (AppStorage.hasAdminAccess) return AppRoutes.adminHome;
         if (AppStorage.isDriver) return AppRoutes.driverHome;
         return AppRoutes.merchantHome;
       }
       String homeForRole() {
+        if (AppStorage.isAccountant) return AppRoutes.accountantHome;
         if (AppStorage.hasAdminAccess) return AppRoutes.adminHome;
         if (AppStorage.isDriver) return AppRoutes.driverHome;
         return AppRoutes.merchantHome;
       }
 
       // حماية حسب الدور
-      if (_protectedAdminRoutes.contains(path) && !AppStorage.hasAdminAccess) {
+      if (_protectedAccountantRoutes.contains(path) &&
+          !(AppStorage.isAdmin || AppStorage.isAccountant)) {
+        return homeForRole();
+      }
+      if (_protectedAdminRoutes.contains(path) &&
+          !(AppStorage.isAdmin || AppStorage.isWarehouseManager)) {
         return homeForRole();
       }
       if (_protectedMerchantRoutes.contains(path) && !AppStorage.isMerchant) {
@@ -297,6 +310,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.adminHome,
         builder: (_, __) => const AdminHomeScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.accountantHome,
+        builder: (_, __) => const AccountantHomeScreen(),
       ),
       GoRoute(
         path: AppRoutes.notifications,
@@ -434,10 +451,8 @@ class _PendingActivationScreenState extends State<_PendingActivationScreen>
         await RealtimeHub().startForUser(uid, role: verifiedRole);
         if (mounted) {
           final target = switch (verifiedRole) {
-            'admin' ||
-            'super_admin' ||
-            'accountant' ||
-            'warehouse_manager' =>
+            'accountant' => AppRoutes.accountantHome,
+            'admin' || 'super_admin' || 'warehouse_manager' =>
               AppRoutes.adminHome,
             'driver' => AppRoutes.driverHome,
             _ => AppRoutes.merchantHome,

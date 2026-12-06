@@ -374,9 +374,9 @@ class RealtimeHub {
         });
 
         final targetRoute = switch (verifiedRole) {
+          'accountant' => '/accountant',
           'admin' ||
           'super_admin' ||
-          'accountant' ||
           'warehouse_manager' =>
             '/admin',
           'driver' => '/driver',
@@ -482,9 +482,9 @@ class RealtimeHub {
                     retryCtx.mounted &&
                     AppStorage.isLoggedIn) {
                   final nextRoute = switch (newRole) {
+                    'accountant' => '/accountant',
                     'admin' ||
                     'super_admin' ||
-                    'accountant' ||
                     'warehouse_manager' =>
                       '/admin',
                     'driver' => '/driver',
@@ -505,9 +505,9 @@ class RealtimeHub {
         });
 
         final targetRoute = switch (secureRole) {
+          'accountant' => '/accountant',
           'admin' ||
           'super_admin' ||
-          'accountant' ||
           'warehouse_manager' =>
             '/admin',
           'driver' => '/driver',

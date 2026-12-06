@@ -5023,6 +5023,444 @@ exports.saveLedgerCustomer = onCall(
     return { success: true, customerId: docId };
   }
 );
+
+// ══════════════════════════════════════════════════════════════
+// 🏦 نظام المحاسبة البنكي المركزي والخزينة وعُهد السائقين (Bank-Grade Accounting)
+// ══════════════════════════════════════════════════════════════
+
+function makeAccountingVoucher(prefix) {
+  const now = new Date();
+  const y = now.getUTCFullYear().toString().slice(-2);
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(now.getUTCDate()).padStart(2, "0");
+  const rnd = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${y}${m}${d}-${rnd}`;
+}
+
+// 1. تصفية واستلام عهدة السائق ذرياً (Driver Custody Settlement)
+exports.accountantSettleDriverCustody = onCall(
+  { region: "us-central1", cors: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "يجب تسجيل الدخول أولاً");
+    }
+
+    const callerUid = request.auth.uid;
+    const { data: callerData } = await requireActiveRole(
+      callerUid,
+      ["admin", "super_admin", "accountant"],
+      "هذه العملية مخصصة للمحاسبين والمدراء الماليين فقط",
+    );
+
+    const {
+      driverId,
+      orderIds,
+      receivedAmount,
+      deductDriverFees = false,
+      depositTarget = "cash_vault",
+      notes = "",
+    } = request.data || {};
+
+    const cleanDriverId = String(driverId || "").trim();
+    if (!cleanDriverId) {
+      throw new HttpsError("invalid-argument", "معرّف السائق مطلوب");
+    }
+    if (!Array.isArray(orderIds) || orderIds.length === 0 || orderIds.length > 200) {
+      throw new HttpsError("invalid-argument", "يجب تحديد طلب واحد على الأقل للتصفية (الحد الأقصى 200)");
+    }
+
+    const cleanReceived = Number(receivedAmount);
+    if (!Number.isFinite(cleanReceived) || cleanReceived < 0) {
+      throw new HttpsError("invalid-argument", "المبلغ المستلم غير صالح");
+    }
+
+    const cleanTarget = depositTarget === "bank" ? "bank" : "cash_vault";
+    const uniqueOrderIds = Array.from(
+      new Set(orderIds.map((id) => String(id || "").trim()).filter(Boolean))
+    );
+    if (uniqueOrderIds.length === 0) {
+      throw new HttpsError("invalid-argument", "معرّفات الطلبات غير صالحة");
+    }
+
+    const driverRef = db.collection("profiles").doc(cleanDriverId);
+    const treasuryRef = db.collection("accounting_treasury").doc("main");
+    const settlementRef = db.collection("driver_settlements").doc();
+    const journalRef = db.collection("general_journal_entries").doc();
+    const voucherNo = makeAccountingVoucher("STL");
+    const callerName = String(callerData.full_name || "المحاسب").trim();
+    const cleanNotes = String(notes || "").trim();
+
+    const result = await db.runTransaction(async (tx) => {
+      const driverSnap = await tx.get(driverRef);
+      if (!driverSnap.exists) {
+        throw new HttpsError("not-found", "حساب السائق غير موجود");
+      }
+      const driverData = driverSnap.data() || {};
+      const driverName = String(driverData.full_name || "سائق").trim();
+
+      const orderRefs = uniqueOrderIds.map((id) => db.collection("orders").doc(id));
+      const orderSnaps = await Promise.all(orderRefs.map((r) => tx.get(r)));
+      await tx.get(treasuryRef);
+
+      let grossCod = 0;
+      let driverFeesTotal = 0;
+
+      for (const snap of orderSnaps) {
+        if (!snap.exists) {
+          throw new HttpsError("not-found", `الطلب ${snap.id} غير موجود`);
+        }
+        const o = snap.data() || {};
+        if (o.status !== "delivered") {
+          throw new HttpsError("failed-precondition", `الطلب ${o.order_number || snap.id} غير مكتمل التسليم`);
+        }
+        if (String(o.driver_id || "").trim() !== cleanDriverId) {
+          throw new HttpsError("failed-precondition", `الطلب ${o.order_number || snap.id} لا يتبع هذا السائق`);
+        }
+        if (String(o.payment_method || "cash").toLowerCase().trim() !== "cash") {
+          throw new HttpsError("failed-precondition", `الطلب ${o.order_number || snap.id} ليس نقدياً (COD)`);
+        }
+        if (o.cash_settled === true) {
+          throw new HttpsError("already-exists", `الطلب ${o.order_number || snap.id} تمت تصفية عهدته مسبقاً`);
+        }
+
+        const amt = Math.max(0, Number(o.total_amount ?? o.total) || 0);
+        const fee = Number(o.delivery_fee) > 0 ? Number(o.delivery_fee) : 500.0;
+        grossCod += amt;
+        if (deductDriverFees === true) {
+          driverFeesTotal += fee;
+        }
+      }
+
+      const expectedNet = Math.max(0, Number((grossCod - driverFeesTotal).toFixed(2)));
+      const variance = Number((cleanReceived - expectedNet).toFixed(2));
+      const shortageAmt = variance < 0 ? Math.abs(variance) : 0;
+
+      for (const ref of orderRefs) {
+        tx.update(ref, {
+          cash_settled: true,
+          settlement_id: settlementRef.id,
+          settlement_voucher: voucherNo,
+          settled_at: FieldValue.serverTimestamp(),
+          settled_by: callerUid,
+        });
+      }
+
+      tx.set(settlementRef, {
+        voucher_number: voucherNo,
+        driver_id: cleanDriverId,
+        driver_name: driverName,
+        order_ids: uniqueOrderIds,
+        orders_count: uniqueOrderIds.length,
+        gross_cod_amount: Number(grossCod.toFixed(2)),
+        driver_fee_deducted: Number(driverFeesTotal.toFixed(2)),
+        expected_net_amount: expectedNet,
+        received_amount: cleanReceived,
+        variance_amount: variance,
+        deposit_target: cleanTarget,
+        notes: cleanNotes,
+        settled_by: callerUid,
+        settled_by_name: callerName,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      const treasuryUpdate = {
+        total_custody_settled: FieldValue.increment(cleanReceived),
+        total_driver_fees_paid: FieldValue.increment(driverFeesTotal),
+        updated_at: FieldValue.serverTimestamp(),
+      };
+      if (cleanTarget === "bank") {
+        treasuryUpdate.bank_balance = FieldValue.increment(cleanReceived);
+      } else {
+        treasuryUpdate.cash_vault_balance = FieldValue.increment(cleanReceived);
+      }
+      if (shortageAmt > 0) {
+        treasuryUpdate.total_shortages = FieldValue.increment(shortageAmt);
+      }
+      tx.set(treasuryRef, treasuryUpdate, { merge: true });
+
+      tx.set(journalRef, {
+        voucher_number: voucherNo,
+        entry_type: "driver_settlement",
+        debit_account: cleanTarget === "bank" ? "الحساب البنكي" : "الصندوق النقدي",
+        credit_account: `عهدة السائق: ${driverName}`,
+        amount: cleanReceived,
+        expected_amount: expectedNet,
+        variance_amount: variance,
+        description: `تصفية عهدة (${uniqueOrderIds.length} طلبات) — ${driverName}${variance < 0 ? ` (عجز ${Math.abs(variance).toFixed(0)} ر.ي)` : ""}`,
+        entity_id: cleanDriverId,
+        entity_name: driverName,
+        created_by: callerUid,
+        created_by_name: callerName,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("user_notifications").doc(), {
+        user_id: cleanDriverId,
+        title: "🏦 تم استلام وتصفية عهدتك المالية",
+        body: `سند #${voucherNo}: تم توريد ${cleanReceived.toFixed(0)} ر.ي لـ ${uniqueOrderIds.length} طلبات.`,
+        type: "custody_settlement",
+        is_read: false,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        success: true,
+        settlementId: settlementRef.id,
+        voucherNumber: voucherNo,
+        expectedNet,
+        receivedAmount: cleanReceived,
+        variance,
+      };
+    });
+
+    return result;
+  }
+);
+
+// 2. تسجيل سند قبض سداد دين تاجر (Accounts Receivable Payment)
+exports.accountantRecordCreditPayment = onCall(
+  { region: "us-central1", cors: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "يجب تسجيل الدخول أولاً");
+    }
+
+    const callerUid = request.auth.uid;
+    const { data: callerData } = await requireActiveRole(
+      callerUid,
+      ["admin", "super_admin", "accountant"],
+      "هذه العملية مخصصة للمحاسبين والمدراء الماليين فقط",
+    );
+
+    const {
+      merchantId,
+      amount,
+      depositTarget = "cash_vault",
+      referenceNo = "",
+      notes = "",
+    } = request.data || {};
+
+    const cleanMerchantId = String(merchantId || "").trim();
+    const cleanAmount = Number(amount);
+    if (!cleanMerchantId || !Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      throw new HttpsError("invalid-argument", "بيانات السداد غير صالحة");
+    }
+
+    const cleanTarget = depositTarget === "bank" ? "bank" : "cash_vault";
+    const cleanRef = String(referenceNo || "").trim();
+    const cleanNotes = String(notes || "").trim();
+    const callerName = String(callerData.full_name || "المحاسب").trim();
+    const voucherNo = makeAccountingVoucher("RCP");
+
+    const merchantRef = db.collection("profiles").doc(cleanMerchantId);
+    const treasuryRef = db.collection("accounting_treasury").doc("main");
+    const paymentRef = db.collection("merchant_credit_payments").doc();
+    const journalRef = db.collection("general_journal_entries").doc();
+
+    return await db.runTransaction(async (tx) => {
+      const mSnap = await tx.get(merchantRef);
+      if (!mSnap.exists) {
+        throw new HttpsError("not-found", "حساب التاجر غير موجود");
+      }
+      const mData = mSnap.data() || {};
+      const mName = String(mData.full_name || "").trim();
+      const sName = String(mData.store_name || mName || "تاجر").trim();
+
+      tx.update(merchantRef, {
+        credit_paid: FieldValue.increment(cleanAmount),
+        last_credit_payment_at: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(paymentRef, {
+        voucher_number: voucherNo,
+        merchant_id: cleanMerchantId,
+        merchant_name: mName,
+        store_name: sName,
+        amount: cleanAmount,
+        deposit_target: cleanTarget,
+        reference_no: cleanRef || null,
+        notes: cleanNotes,
+        recorded_by: callerUid,
+        recorded_by_name: callerName,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      const treasuryUpdate = {
+        total_receivables_collected: FieldValue.increment(cleanAmount),
+        updated_at: FieldValue.serverTimestamp(),
+      };
+      if (cleanTarget === "bank") {
+        treasuryUpdate.bank_balance = FieldValue.increment(cleanAmount);
+      } else {
+        treasuryUpdate.cash_vault_balance = FieldValue.increment(cleanAmount);
+      }
+      tx.set(treasuryRef, treasuryUpdate, { merge: true });
+
+      tx.set(journalRef, {
+        voucher_number: voucherNo,
+        entry_type: "credit_payment",
+        debit_account: cleanTarget === "bank" ? "الحساب البنكي" : "الصندوق النقدي",
+        credit_account: `ذمم التاجر: ${sName}`,
+        amount: cleanAmount,
+        description: `سند قبض سداد آجل — ${sName}${cleanRef ? ` (مرجع: ${cleanRef})` : ""}`,
+        entity_id: cleanMerchantId,
+        entity_name: sName,
+        created_by: callerUid,
+        created_by_name: callerName,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(db.collection("user_notifications").doc(), {
+        user_id: cleanMerchantId,
+        title: "💳 تم قيد سند سداد حسابك الآجل",
+        body: `سند #${voucherNo}: تم سداد ${cleanAmount.toFixed(0)} ر.ي بنجاح.`,
+        type: "credit_payment",
+        is_read: false,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      return { success: true, voucherNumber: voucherNo, paymentId: paymentRef.id };
+    });
+  }
+);
+
+// 3. تسجيل مصروف تشغيلي أو تحويل داخلي أو تغذية خزينة (Treasury Movement)
+exports.accountantRecordTreasuryMovement = onCall(
+  { region: "us-central1", cors: true },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "يجب تسجيل الدخول أولاً");
+    }
+
+    const callerUid = request.auth.uid;
+    const { data: callerData } = await requireActiveRole(
+      callerUid,
+      ["admin", "super_admin", "accountant"],
+      "هذه العملية مخصصة للمحاسبين والمدراء الماليين فقط",
+    );
+
+    const {
+      entryType,
+      amount,
+      sourceAccount = "cash_vault",
+      category = "other",
+      beneficiary = "",
+      notes = "",
+    } = request.data || {};
+
+    const cleanType = String(entryType || "").trim();
+    const allowedTypes = ["expense", "vault_to_bank", "bank_to_vault", "capital_injection"];
+    if (!allowedTypes.includes(cleanType)) {
+      throw new HttpsError("invalid-argument", "نوع الحركة المالية غير مدعوم");
+    }
+
+    const cleanAmount = Number(amount);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      throw new HttpsError("invalid-argument", "المبلغ يجب أن يكون أكبر من صفر");
+    }
+
+    const cleanSource = sourceAccount === "bank" ? "bank" : "cash_vault";
+    const cleanCategory = String(category || "other").trim();
+    const cleanBeneficiary = String(beneficiary || "").trim();
+    const cleanNotes = String(notes || "").trim();
+    const callerName = String(callerData.full_name || "المحاسب").trim();
+    const prefix = cleanType === "expense" ? "EXP" : (cleanType === "capital_injection" ? "CAP" : "TRF");
+    const voucherNo = makeAccountingVoucher(prefix);
+
+    const treasuryRef = db.collection("accounting_treasury").doc("main");
+    const expenseRef = db.collection("treasury_expenses").doc();
+    const journalRef = db.collection("general_journal_entries").doc();
+
+    return await db.runTransaction(async (tx) => {
+      const tSnap = await tx.get(treasuryRef);
+      const tData = tSnap.data() || {};
+      const cashBal = Number(tData.cash_vault_balance) || 0;
+      const bankBal = Number(tData.bank_balance) || 0;
+
+      const treasuryUpdate = { updated_at: FieldValue.serverTimestamp() };
+      let debitAcc = "";
+      let creditAcc = "";
+      let desc = "";
+
+      if (cleanType === "expense") {
+        const available = cleanSource === "bank" ? bankBal : cashBal;
+        if (available < cleanAmount) {
+          throw new HttpsError(
+            "failed-precondition",
+            `رصيد ${cleanSource === "bank" ? "الحساب البنكي" : "الصندوق النقدي"} (${available.toFixed(0)} ر.ي) غير كافٍ للصرف`,
+          );
+        }
+        if (cleanSource === "bank") {
+          treasuryUpdate.bank_balance = FieldValue.increment(-cleanAmount);
+        } else {
+          treasuryUpdate.cash_vault_balance = FieldValue.increment(-cleanAmount);
+        }
+        treasuryUpdate.total_expenses = FieldValue.increment(cleanAmount);
+        debitAcc = `مصروف (${cleanCategory})`;
+        creditAcc = cleanSource === "bank" ? "الحساب البنكي" : "الصندوق النقدي";
+        desc = `صرف مصروف: ${cleanBeneficiary || cleanCategory}${cleanNotes ? ` — ${cleanNotes}` : ""}`;
+      } else if (cleanType === "vault_to_bank") {
+        if (cashBal < cleanAmount) {
+          throw new HttpsError("failed-precondition", `رصيد الصندوق (${cashBal.toFixed(0)} ر.ي) غير كافٍ للترحيل للبنك`);
+        }
+        treasuryUpdate.cash_vault_balance = FieldValue.increment(-cleanAmount);
+        treasuryUpdate.bank_balance = FieldValue.increment(cleanAmount);
+        debitAcc = "الحساب البنكي";
+        creditAcc = "الصندوق النقدي";
+        desc = `ترحيل وإيداع نقدية من الصندوق إلى البنك${cleanNotes ? ` — ${cleanNotes}` : ""}`;
+      } else if (cleanType === "bank_to_vault") {
+        if (bankBal < cleanAmount) {
+          throw new HttpsError("failed-precondition", `رصيد البنك (${bankBal.toFixed(0)} ر.ي) غير كافٍ للسحب للصندوق`);
+        }
+        treasuryUpdate.bank_balance = FieldValue.increment(-cleanAmount);
+        treasuryUpdate.cash_vault_balance = FieldValue.increment(cleanAmount);
+        debitAcc = "الصندوق النقدي";
+        creditAcc = "الحساب البنكي";
+        desc = `سحب نقدية من البنك لتغذية الصندوق${cleanNotes ? ` — ${cleanNotes}` : ""}`;
+      } else {
+        if (cleanSource === "bank") {
+          treasuryUpdate.bank_balance = FieldValue.increment(cleanAmount);
+        } else {
+          treasuryUpdate.cash_vault_balance = FieldValue.increment(cleanAmount);
+        }
+        debitAcc = cleanSource === "bank" ? "الحساب البنكي" : "الصندوق النقدي";
+        creditAcc = "رأس المال / رصيد افتتاحي";
+        desc = `تغذية رأس المال (${cleanSource === "bank" ? "بنك" : "صندوق"})${cleanNotes ? ` — ${cleanNotes}` : ""}`;
+      }
+
+      tx.set(treasuryRef, treasuryUpdate, { merge: true });
+
+      tx.set(expenseRef, {
+        voucher_number: voucherNo,
+        entry_type: cleanType,
+        category: cleanCategory,
+        amount: cleanAmount,
+        source_account: cleanSource,
+        beneficiary: cleanBeneficiary || null,
+        notes: cleanNotes,
+        recorded_by: callerUid,
+        recorded_by_name: callerName,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(journalRef, {
+        voucher_number: voucherNo,
+        entry_type: cleanType,
+        debit_account: debitAcc,
+        credit_account: creditAcc,
+        amount: cleanAmount,
+        description: desc,
+        entity_id: cleanBeneficiary || cleanCategory,
+        entity_name: cleanBeneficiary || debitAcc,
+        created_by: callerUid,
+        created_by_name: callerName,
+        created_at: FieldValue.serverTimestamp(),
+      });
+
+      return { success: true, voucherNumber: voucherNo, entryId: expenseRef.id };
+    });
+  }
+);
 // ══════════════════════════════════════════════════════════════
 // 🧪 EXPORTS FOR 100% UNIT TESTING (MAINTAINABILITY 100/100)
 // ══════════════════════════════════════════════════════════════
